@@ -10,6 +10,12 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session 62fae4bc — loop seam glitch — IN PROGRESS (2026-10-30)
+
+A loop's jump back can click (manual deck loops and automix loop mixes). Measuring the seam on
+the buffer path and the key-lock path, then fixing in `src/audio/engine/deckPlayer.ts`
+(`scheduleJump`) and maybe `src/audio/engine/loop.ts`, with tests next to them.
+
 ## Session 62fae4bc — mixer FX section redesign — DONE `2e71b37` (2026-10-30)
 
 Effect pads instead of the FX dropdown, a ‹ 1/2 › beat stepper, a D/W knob with a DRY / n% / WET
