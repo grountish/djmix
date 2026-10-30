@@ -1,7 +1,7 @@
 import * as webAudio from 'node-web-audio-api';
 import { describe, expect, it, vi } from 'vitest';
 import { constantClock } from '../analysis/beatClock';
-import { DeckPlayer } from './deckPlayer';
+import { DeckPlayer, JUMP_FADE } from './deckPlayer';
 import { LoopController } from './loop';
 
 const SAMPLE_RATE = 48000;
@@ -54,11 +54,42 @@ describe('LoopController', () => {
     const sample = await render();
     expect(sample(1.5)).toBeCloseTo(1.5, 3);
     expect(sample(1.999)).toBeCloseTo(1.999, 3);
-    expect(sample(2.001)).toBeCloseTo(1.001, 3);
+    // Past the seam's crossfade the loop start plays.
+    expect(sample(2.001 + JUMP_FADE)).toBeCloseTo(1.001 + JUMP_FADE, 3);
     expect(sample(2.5)).toBeCloseTo(1.5, 3);
-    expect(sample(3.001)).toBeCloseTo(1.001, 3);
+    expect(sample(3.001 + JUMP_FADE)).toBeCloseTo(1.001 + JUMP_FADE, 3);
     expect(sample(3.5)).toBeCloseTo(1.5, 3);
     expect(jumps).toHaveBeenCalledTimes(2);
+  });
+
+  it('stays on the grid wrap after wrap when beats fall between render-quantum edges', async () => {
+    // 124 BPM at 44.1 kHz: no wrap lands on a block edge. Rounding each wrap up a block used to
+    // push the loop later every pass (12 ms behind after 15 one-beat wraps).
+    const rate = 44100;
+    const beat = 60 / 124;
+    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 1, length: 9 * rate, sampleRate: rate });
+    const deck = new DeckPlayer(ctx, ctx.destination);
+    const buffer = ctx.createBuffer(1, 8 * rate, rate);
+    const data = buffer.getChannelData(0);
+    for (let i = 0; i < data.length; i++) data[i] = i / rate;
+    await deck.load(buffer);
+    const loop = new LoopController(deck, ctx);
+    loop.setClock(constantClock(0.1, beat));
+    const start = 0.1 + 4 * beat;
+    deck.seek(start);
+    deck.play(0.5);
+    loop.autoLoop(1, start);
+    for (let t = 0.6; t < 8.5; t += 0.025) {
+      ctx.suspend(Math.ceil((t * rate) / 128) * (128 / rate)).then(() => {
+        loop.tick();
+        ctx.resume();
+      });
+    }
+    const out = (await ctx.startRendering()).getChannelData(0);
+    // 10 ms into pass k the track is 10 ms past the loop start, for every pass.
+    for (const k of [1, 5, 10, 15]) {
+      expect(out[Math.round((0.5 + k * beat + 0.01) * rate)]).toBeCloseTo(start + 0.01, 4);
+    }
   });
 
   it('leaves a playhead outside the region alone', async () => {

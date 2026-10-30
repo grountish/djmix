@@ -7,6 +7,7 @@ import type { AudioAnalysis } from '../analysis/types';
 import { constantClock } from '../analysis/beatClock';
 import { createOfflineMix } from '../engine/offlineMix';
 import { createStretchNode } from '../engine/stretch';
+import { kickPhaseOffset } from './metrics';
 import { planTransition, type TransitionPlan } from './planner';
 import { renderWithRunner, TransitionRunner } from './runner';
 import { trackClock } from './trackClock';
@@ -246,14 +247,16 @@ describe('transition runner', () => {
     };
     expect(correlation(envelope(firstPass), envelope(secondPass))).toBeGreaterThan(0.9);
 
-    // Both decks keep the meeting tempo with their kicks together through the looped bars.
+    // Both decks keep the meeting tempo with their kicks together through the looped bars. The
+    // looped deck is read grid-free: a tempo estimate over a few looped bars wobbles by more
+    // than the timing it would check (a jump landing a render quantum late read 1.2 ms here).
     const from = beat(32 * 4) + 0.5;
     const to = runner.overlapEnd - 0.5;
     const inc = analyzeAudio([slice(0, from, to)], SAMPLE_RATE);
-    const outg = analyzeAudio([slice(1, from, to)], SAMPLE_RATE);
     expect(inc.bpm).toBeCloseTo(plan.tempo.meetBpm, 1);
-    expect(outg.bpm).toBeCloseTo(plan.tempo.meetBpm, 1);
-    expect(Math.abs(phase(inc.firstBeatTime, outg.firstBeatTime, 60 / plan.tempo.meetBpm))).toBeLessThan(0.002);
+    const kicks = kickPhaseOffset(slice(0, from, to), slice(1, from, to), SAMPLE_RATE, 60 / plan.tempo.meetBpm);
+    expect(kicks.correlation).toBeGreaterThan(0.8);
+    expect(Math.abs(kicks.offsetMs)).toBeLessThan(0.5);
   }, 180000);
 
   it('holds the incoming intro on a loop while it fades in (loop style), then plays on into its drop', async () => {
@@ -327,15 +330,15 @@ describe('transition runner', () => {
     expect(Math.abs(db(secondPass) - db(firstPass))).toBeLessThan(1.5);
     expect(db(drop)).toBeGreaterThan(db(firstPass) + 3);
 
-    // Through the jump back the incoming kicks stay on the outgoing ones.
+    // Through the jump back the incoming kicks stay on the outgoing ones (grid-free, as above:
+    // a jump landing a render quantum late read 1.1–1.6 ms here).
     for (const [from, to] of [
       [bar(8) + 0.5, bar(16) - 0.5],
       [bar(16) + 0.5, bar(24) - 0.5],
     ]) {
-      const inc = analyzeAudio([slice(0, from, to)], SAMPLE_RATE);
-      const outg = analyzeAudio([slice(1, from, to)], SAMPLE_RATE);
-      expect(inc.bpm).toBeCloseTo(plan.tempo.meetBpm, 1);
-      expect(Math.abs(phase(inc.firstBeatTime, outg.firstBeatTime, 60 / plan.tempo.meetBpm))).toBeLessThan(0.002);
+      const kicks = kickPhaseOffset(slice(1, from, to), slice(0, from, to), SAMPLE_RATE, 60 / plan.tempo.meetBpm);
+      expect(kicks.correlation).toBeGreaterThan(0.8);
+      expect(Math.abs(kicks.offsetMs)).toBeLessThan(0.5);
     }
   }, 180000);
 

@@ -20,6 +20,21 @@ import {
 const GATE_FADE = 0.005;
 
 /**
+ * Crossfade at a jump on the buffer path (a loop's wrap). The audio at a loop's end and at its
+ * start rarely meet at the same level, and a hard cut between them clicks. The stretcher blends
+ * its own jumps over its analysis window and needs none.
+ */
+export const JUMP_FADE = 0.005;
+
+/** One buffer source with its own gain, so a jump can fade it out under the next one. */
+interface Voice {
+  source: AudioBufferSourceNode;
+  gain: GainNode;
+  startsAt: number;
+  stopsAt: number;
+}
+
+/**
  * Plays an AudioBuffer into a persistent deck channel. The playhead is derived from anchors
  * on the audio clock, so it stays exact across rate changes and scheduled starts.
  *
@@ -29,7 +44,10 @@ const GATE_FADE = 0.005;
  */
 export class DeckPlayer {
   private buffer: AudioBuffer | null = null;
-  private source: AudioBufferSourceNode | null = null;
+  /** The buffer source the playhead follows. */
+  private voice: Voice | null = null;
+  /** Sources handed over at a jump, still fading out (or due to stop). */
+  private retired = new Set<Voice>();
   private stretch: StretchNode | null = null;
   private stretchRunning = false;
   /** Sits behind the stretcher: an immediate stop mutes it here, since parking it lands late. */
@@ -167,10 +185,10 @@ export class DeckPlayer {
       // While a start is pending this re-issues the start with the new rate.
       this.scheduleStretch({ at: rebased.ctxTime, input: rebased.trackTime, rate });
       this.watchEnd();
-    } else if (this.source) {
+    } else if (this.voice) {
       // playbackRate is k-rate: it is read at each block edge. An event exactly on the edge
       // can round to just after it and slip a whole block, so place it half a frame early.
-      this.source.playbackRate.setValueAtTime(rate, at - 0.5 / this.ctx.sampleRate);
+      this.voice.source.playbackRate.setValueAtTime(rate, at - 0.5 / this.ctx.sampleRate);
     }
     return at;
   }
@@ -179,20 +197,26 @@ export class DeckPlayer {
    * Moves the playhead to `trackTime` at audio-clock time `time` (a loop's jump back), with
    * `rate` from then on; returns the time used, aligned like scheduleRate. Unlike seek() the
    * handover is exact and the playhead math stays right until it happens.
+   *
+   * The jump lands on a render-quantum edge up to a block after `time`; the target moves on by
+   * the same distance, so the track stays in step with the clock `time` was taken from (a
+   * loop's wraps would otherwise drift later by up to a block each, and the old source would
+   * play that much past a loop's end, into the next beat's attack).
    */
   scheduleJump(time: number, trackTime: number, rate: number = this.rate): number {
     const at = alignToRenderQuantum(time, this.ctx.sampleRate);
-    const target = clamp(trackTime, 0, this.duration);
     this.rate = rate;
     if (!this.playing) {
-      this.pausedAt = target;
+      this.pausedAt = clamp(trackTime, 0, this.duration);
       return at;
     }
 
     const now = this.ctx.currentTime;
     while (this.anchors.length > 1 && this.anchors[1].ctxTime <= now) this.anchors.shift();
     const last = this.anchors[this.anchors.length - 1];
-    const anchor = { ctxTime: Math.max(at, last.ctxTime), trackTime: target, rate };
+    const ctxTime = Math.max(at, last.ctxTime);
+    const target = clamp(trackTime + (ctxTime - time) * rate, 0, this.duration);
+    const anchor = { ctxTime, trackTime: target, rate };
     if (anchor.ctxTime === last.ctxTime) this.anchors[this.anchors.length - 1] = anchor;
     else this.anchors.push(anchor);
 
@@ -202,27 +226,10 @@ export class DeckPlayer {
       return at;
     }
 
-    // Buffer path: a second source takes over at the same instant.
-    const old = this.source;
-    if (old) {
-      old.onended = null;
-      try {
-        old.stop(anchor.ctxTime);
-      } catch {
-        // Already stopped
-      }
-    }
-    const source = this.ctx.createBufferSource();
-    source.buffer = this.buffer;
-    source.playbackRate.value = rate;
-    source.connect(this.output);
-    source.onended = () => {
-      if (this.source !== source) return;
-      this.source = null;
-      this.finish();
-    };
-    source.start(anchor.ctxTime, target);
-    this.source = source;
+    // Buffer path: a second source takes over at the same instant, crossfading over JUMP_FADE.
+    const old = this.voice;
+    if (old) this.fadeOut(old, anchor.ctxTime);
+    this.voice = this.startVoice(anchor.ctxTime, target, rate, old !== null);
     return at;
   }
 
@@ -281,18 +288,68 @@ export class DeckPlayer {
       return;
     }
 
+    this.voice = this.startVoice(startAt, offset, this.rate, false);
+    this.anchors = [{ ctxTime: startAt, trackTime: offset, rate: this.rate }];
+  }
+
+  /** A buffer source with its own gain, starting at `at` (fading in over JUMP_FADE if asked). */
+  private startVoice(at: number, offset: number, rate: number, fadeIn: boolean): Voice {
     const source = this.ctx.createBufferSource();
     source.buffer = this.buffer;
-    source.playbackRate.value = this.rate;
-    source.connect(this.output);
+    source.playbackRate.value = rate;
+    const gain = this.ctx.createGain();
+    if (fadeIn) {
+      gain.gain.setValueAtTime(0, at);
+      gain.gain.linearRampToValueAtTime(1, at + JUMP_FADE);
+    }
+    source.connect(gain);
+    gain.connect(this.output);
+    const voice: Voice = { source, gain, startsAt: at, stopsAt: Infinity };
     source.onended = () => {
-      if (this.source !== source) return;
-      this.source = null;
+      gain.disconnect();
+      if (this.voice !== voice) return;
+      this.voice = null;
       this.finish();
     };
-    source.start(startAt, offset);
-    this.source = source;
-    this.anchors = [{ ctxTime: startAt, trackTime: offset, rate: this.rate }];
+    source.start(at, offset);
+    return voice;
+  }
+
+  /**
+   * Hands a source over at `at`: it fades out under the next one and stops. One that would
+   * only start at `at` or later (a jump redirected before it landed) never sounds.
+   */
+  private fadeOut(voice: Voice, at: number): void {
+    this.retire(voice);
+    if (voice.startsAt >= at) {
+      this.stopVoice(voice, voice.startsAt);
+      return;
+    }
+    const { gain } = voice.gain;
+    gain.cancelScheduledValues(at);
+    gain.setValueAtTime(1, at);
+    gain.linearRampToValueAtTime(0, at + JUMP_FADE);
+    this.stopVoice(voice, at + JUMP_FADE);
+  }
+
+  /** No longer the playhead's source: its end only cleans up. */
+  private retire(voice: Voice): void {
+    this.retired.add(voice);
+    voice.source.onended = () => {
+      voice.gain.disconnect();
+      this.retired.delete(voice);
+    };
+  }
+
+  /** Stops a source at `at` unless it already stops earlier. */
+  private stopVoice(voice: Voice, at: number): void {
+    if (at >= voice.stopsAt) return;
+    voice.stopsAt = at;
+    try {
+      voice.source.stop(at);
+    } catch {
+      // Already stopped
+    }
   }
 
   /** Stops whichever output is running, now or at `at`. */
@@ -304,19 +361,23 @@ export class DeckPlayer {
       this.stretchRunning = false;
     }
 
-    const source = this.source;
-    if (!source) return;
-    this.source = null;
-    source.onended = null;
-    try {
-      if (at === undefined) {
-        source.stop();
-        source.disconnect();
-      } else {
-        source.stop(at);
+    // Sources still fading out from a jump go too: a pause right before a loop's wrap must not
+    // leave the old one playing up to the wrap.
+    if (this.voice) this.retire(this.voice);
+    this.voice = null;
+    for (const voice of [...this.retired]) {
+      if (at !== undefined) {
+        this.stopVoice(voice, at);
+        continue;
       }
-    } catch {
-      // Already stopped
+      try {
+        voice.source.stop();
+      } catch {
+        // Already stopped
+      }
+      voice.source.disconnect();
+      voice.gain.disconnect();
+      this.retired.delete(voice);
     }
   }
 
