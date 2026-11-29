@@ -10,20 +10,15 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session 2b05fa23 — beat grid / downbeat / phrase correctness audit — IN PROGRESS (2026-11-29)
+## Session 2b05fa23 — beat grid / downbeat / phrase correctness audit — DONE `f652c81` (2026-11-29)
 
-Every library track's grid audited against Traktor's tag grid and madmom (neural beat/downbeat
-tracker); the analyser fixed where the referees agree against it (ANALYZER_VERSION 10):
-tempo classes (3:2 / 4:3 / 5:4 readings: `refineTempoClass` in `tempo.ts`), half-beat flips via the
-backbeat (`backbeatPhase` in `beatGrid.ts`), beat phase on the audible hit (1–5 kHz attack, not
-the low-band rise: fixes 60–90 ms early grids on bass-driven tracks), downbeat scoring rewritten
-(`downbeat.ts`), anchors rejected across long kick-less gaps or with local tempo jumps. `metrics.ts` gains a transient
-("hit") alignment, mixset prints it; `runner.ts` offline suspends on exact quantum multiples. Planner: blends never run past a short incoming track, an
-irregular leading phrase is bridged by starting the outgoing early, drift penalty doubled
-(`mixPoints.ts`). New `scripts/gridAudit.ts` + `scripts/refs/*.py`. Still mine until committed:
-`src/audio/analysis/{beatGrid,downbeat,tempo,analyzeAudio,types,syntheticTrack}.ts` + tests,
-`src/audio/mix/{mixPoints,metrics,runner}.ts` + tests, `scripts/{mixlabLib,mixset}.ts`,
-`fixtures/analysis-baseline.json`, `scripts/gridAudit.ts`, `scripts/refs/`. Throwaway `zz_*.ts` at the repo root (deleted at the end).
+Every library track's grid audited against Traktor's tag grid and madmom; analyser v10 fixes tempo
+classes (3:2 / 4:3 / 5:4 readings), half-beat grids via the backbeat, the beat phase on the audible
+hit (1–5 kHz steepest rise, applied to anchors too), the downbeat scoring, and drops anchors across
+long kick-less gaps or with local tempo jumps. Planner: no blend past a short incoming, irregular
+leading phrases bridged, drift penalty doubled. `scripts/gridAudit.ts` + `scripts/refs/*.py` are the
+referees; `npm run mixset` prints the "hit p95" alignment. Live test renders to no device (a stalled
+Mac audio output froze the headless clock). Every file is free.
 
 ## Session 62fae4bc — loop seam glitch — DONE `060a4c9` (2026-10-30)
 
