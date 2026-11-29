@@ -12,13 +12,18 @@ own Vite on :5174 with HMR off, so edits don't reload the page under a running t
 
 ## Session 2b05fa23 — beat grid / downbeat / phrase correctness audit — IN PROGRESS (2026-11-29)
 
-Auditing every library track's grid against Traktor's tag grid and madmom (neural beat/downbeat
-tracker) and fixing the analyser where the referees agree against it: half-beat flips (Silk, Big
-Deal, …), downbeats half a bar off (True South, Mirrorball), 3:2 tempo readings (Calor, Wudang, …).
-Files: `src/audio/analysis/beatGrid.ts`, `downbeat.ts`, `tempo.ts`, `structure.ts`,
-`analyzeAudio.ts`, `types.ts` (ANALYZER_VERSION), their tests, `fixtures/analysis-baseline.json`,
-`scripts/analyzeCheck.ts`, possibly `src/audio/mix/mixPoints.ts` (planner invariants) and a new
-`scripts/gridAudit.ts`. Throwaway `zz_*.ts` at the repo root meanwhile.
+Every library track's grid audited against Traktor's tag grid and madmom (neural beat/downbeat
+tracker); the analyser fixed where the referees agree against it (ANALYZER_VERSION 10):
+tempo classes (3:2 / 4:3 / 5:4 readings: `refineTempoClass` in `tempo.ts`), half-beat flips via the
+backbeat (`backbeatPhase` in `beatGrid.ts`), beat phase on the audible hit (1–5 kHz attack, not
+the low-band rise: fixes 60–90 ms early grids on bass-driven tracks), downbeat scoring rewritten
+(`downbeat.ts`), anchors rejected across long kick-less gaps or with local tempo jumps. `metrics.ts` gains a transient
+("hit") alignment, mixset prints it; `runner.ts` offline suspends on exact quantum multiples. Planner: blends never run past a short incoming track, an
+irregular leading phrase is bridged by starting the outgoing early, drift penalty doubled
+(`mixPoints.ts`). New `scripts/gridAudit.ts` + `scripts/refs/*.py`. Still mine until committed:
+`src/audio/analysis/{beatGrid,downbeat,tempo,analyzeAudio,types,syntheticTrack}.ts` + tests,
+`src/audio/mix/{mixPoints,metrics,runner}.ts` + tests, `scripts/{mixlabLib,mixset}.ts`,
+`fixtures/analysis-baseline.json`, `scripts/gridAudit.ts`, `scripts/refs/`. Throwaway `zz_*.ts` at the repo root (deleted at the end).
 
 ## Session 62fae4bc — loop seam glitch — DONE `060a4c9` (2026-10-30)
 

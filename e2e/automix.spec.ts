@@ -224,6 +224,15 @@ function addTracks(page: Page, specs: TrackSpec[]): Promise<{ contextState: stri
     const { synthesizeTrack } = (await import(synthUrl)) as typeof import('../src/audio/analysis/syntheticTrack');
     const ctx = bridge.getAudioContext();
     await ctx.resume();
+    // Render to no device: headless Chromium's audio clock stands still (the context says
+    // "running" at 0.01 s forever) whenever the machine's output device is unavailable, and the
+    // whole set with it. Everything the test measures is read off the graph's own meters.
+    const sinkable = ctx as AudioContext & { setSinkId?: (sink: { type: 'none' }) => Promise<void> };
+    if (sinkable.setSinkId) {
+      await sinkable.setSinkId({ type: 'none' });
+      // The sink change leaves the context suspended until it is resumed again.
+      await ctx.resume();
+    }
     const make = ({ id, bodyBars, kickIntro }: TrackSpec) => {
       const synth = synthesizeTrack({
         bpm: 128,

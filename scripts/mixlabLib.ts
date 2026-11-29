@@ -80,6 +80,8 @@ export interface PairReport {
   seconds: number;
   masterPeakDb: number;
   beatAlignmentMs?: { beats: number; mean: number; median: number; p95: number; max: number };
+  /** The hits as heard (1–5 kHz attacks), the alignment a listener judges. */
+  transientMs?: { beats: number; mean: number; median: number; p95: number; max: number };
   kickPhase?: { offsetMs: number; correlation: number; coherence: { a: number; b: number }; onsets: { a: number; b: number } };
   lowBandCollisions?: number[];
   loudnessDeviationLu?: number;
@@ -200,6 +202,13 @@ export async function renderTransition(outgoing: LoadedTrack, incoming: LoadedTr
     median: round(metrics.alignment.summary.medianMs),
     p95: round(metrics.alignment.summary.p95AbsMs),
     max: round(metrics.alignment.summary.maxAbsMs),
+  };
+  report.transientMs = {
+    beats: metrics.transient.summary.count,
+    mean: round(metrics.transient.summary.meanMs),
+    median: round(metrics.transient.summary.medianMs),
+    p95: round(metrics.transient.summary.p95AbsMs),
+    max: round(metrics.transient.summary.maxAbsMs),
   };
   if (metrics.phase) {
     report.kickPhase = {

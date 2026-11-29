@@ -1,6 +1,7 @@
 import { anchoredClock, type BeatClock, constantClock } from './beatClock';
-import { BUTTERWORTH4_Q, filtfilt, lowpass, median, parabolicOffset } from './dsp';
+import { BUTTERWORTH4_Q, filtfilt, highpass, lowpass, median, parabolicOffset } from './dsp';
 import type { SpectralFeatures } from './spectrum';
+import { rectifiedDetrend } from './tempo';
 import type { GridAnchor } from './types';
 
 export interface BeatGridFit {
@@ -45,7 +46,38 @@ const PUNCH_LATE: [number, number] = [0.12, 0.2];
 const HALF_BEAT_MIN_LEVEL = 0.8;
 /** …and decay this many dB more than the beat does. */
 const HALF_BEAT_MIN_PUNCH_DB = 3;
+/**
+ * Backbeat fold: the clap/snare onsets (1–5 kHz) wrapped around two beats. Claps sit on beats 2
+ * and 4, so a real backbeat makes one peak; off-beat chords or hats on every eighth make two
+ * equal ones. The lone peak must be this sharp (relative to a flat fold) and this dominant over
+ * the next peak at least ~half a beat away; within the tolerance of the half-beat it moves the
+ * grid there, within it of the beat it keeps the grid, else it says nothing.
+ */
+const BACKBEAT_FOLD_BINS = 48;
+const MIN_BACKBEAT_SHARPNESS = 3.5;
+const MIN_BACKBEAT_DOMINANCE = 2;
+const BACKBEAT_PHASE_TOLERANCE = 0.15;
+/** The second peak is looked for at least this many beats from the first. */
+const BACKBEAT_PEAK_DISTANCE = 0.58;
 const MIN_OUTLIER_LIMIT = 0.004;
+/**
+ * The beat is where the hit is heard. The low-band rise that fits the grid lags a soft kick's
+ * click by tens of milliseconds and, on a track whose low end is a bassline rather than a kick,
+ * sits on the bass. So the final phase is the attack of the 1–5 kHz band (the kick's click, the
+ * clap, the snare) averaged over the beats, looked for within a quarter beat (at most 80 ms) of
+ * the low-band grid; without a clear attack there (a pure sub kick) the low-band phase stands.
+ */
+const TRANSIENT_BAND_HZ: [number, number] = [1000, 5000];
+/**
+ * How far (s) from the low-band grid the hit is looked for, never more than a quarter beat: a
+ * soft kick's click leads its low-band rise by up to ~60 ms, and on a track whose low end is a
+ * bassline the audible hit sits that far off too.
+ */
+const TRANSIENT_REACH_BEATS = 0.25;
+const TRANSIENT_REACH_S = 0.08;
+/** The rise is read over this long (s), and must climb this share of the window's range to count. */
+const TRANSIENT_RISE_S = 0.005;
+const MIN_TRANSIENT_RISE = 0.1;
 const CONSTANT_TEMPO_MAX_RESIDUAL_MS = 3;
 /**
  * Kicks this far off the straight grid in consecutive windows are a real local shift (an edit,
@@ -62,6 +94,19 @@ const ALIGNMENT_TOLERANCE = 0.01;
 const ALIGNMENT_MARGIN = 0.05;
 /** Shift measurements are median-filtered over this many windows: a lone spike is noise. */
 const SHIFT_MEDIAN_WINDOWS = 5;
+/**
+ * Longest stretch (beats) between measured anchors the tracker may bridge. Across a longer
+ * kick-less gap (a track whose kick only plays at its start and end) the beat count on the far
+ * side is extrapolated and can be off by a beat, while the straight grid through both ends holds.
+ */
+const MAX_ANCHOR_GAP_BEATS = 128;
+/**
+ * Largest jump in local tempo, from one anchor interval to the next, an anchored clock may
+ * imply. Real drift moves by a fraction of a percent per bar and an edit shifts the grid by tens
+ * of milliseconds at most; more means an anchor sat on the wrong hit (the straight grid through
+ * the track fits the beats better then), and the transition runner would refuse to lock on it.
+ */
+const MAX_ANCHOR_TEMPO_JUMP = 0.025;
 
 interface WindowMeasurement {
   /** Centre beat index. */
@@ -99,25 +144,37 @@ export function fitBeatGrid(
   const envelope = kickEnvelope(mono, sampleRate);
   const lastBeat = () => Math.floor((duration - beatTime) / period) - 1;
 
-  // The onset fold can land on an off-beat bassline instead of the kick when both hit as hard.
-  // A kick decays within a fifth of a second; a held bass note doesn't. When the half-beat
-  // positions are as loud and clearly more percussive, the grid moves onto them.
-  const onBeat = lowBandPunch(envelope, beatTime, period, lastBeat());
-  const offBeat = lowBandPunch(envelope, beatTime + period / 2, period, lastBeat());
-  if (offBeat.early >= HALF_BEAT_MIN_LEVEL * onBeat.early && offBeat.decayDb >= onBeat.decayDb + HALF_BEAT_MIN_PUNCH_DB) {
-    beatTime += period / 2;
-  }
-
   let windows: WindowMeasurement[] = [];
-  let fit: LineFit | null = null;
-  for (let pass = 0; pass < 4; pass++) {
-    const template = averageKick(envelope, gridBeats(beatTime, period, 0, lastBeat()), period);
-    const search = pass === 0 ? period / 4 : REFINE_SEARCH;
-    windows = measureGridWindows(envelope, template, beatTime, period, lastBeat(), search);
-    fit = fitRobustLine(windows);
-    if (!fit) break;
-    beatTime += fit.intercept - fit.slope * fit.beatMean;
-    period += fit.slope;
+  const refine = (): LineFit | null => {
+    let fit: LineFit | null = null;
+    for (let pass = 0; pass < 4; pass++) {
+      const template = averageKick(envelope, gridBeats(beatTime, period, 0, lastBeat()), period);
+      const search = pass === 0 ? period / 4 : REFINE_SEARCH;
+      windows = measureGridWindows(envelope, template, beatTime, period, lastBeat(), search);
+      fit = fitRobustLine(windows);
+      if (!fit) break;
+      beatTime += fit.intercept - fit.slope * fit.beatMean;
+      period += fit.slope;
+    }
+    return fit;
+  };
+  let fit = refine();
+
+  // The onset fold can land on an off-beat bassline instead of the kick when both hit as hard.
+  // The backbeat settles it where there is one: claps and snares sit on beats 2 and 4, never on
+  // the off-beat eighths. Without a clear backbeat, percussiveness decides: a kick decays within
+  // a fifth of a second, a held bass note doesn't, so when the half-beat positions are as loud
+  // and clearly more percussive the grid moves onto them.
+  const backbeat = backbeatPhase(spectral, beatTime, period, lastBeat());
+  let flip = backbeat === 'half';
+  if (backbeat === undefined) {
+    const onBeat = lowBandPunch(envelope, beatTime, period, lastBeat());
+    const offBeat = lowBandPunch(envelope, beatTime + period / 2, period, lastBeat());
+    flip = offBeat.early >= HALF_BEAT_MIN_LEVEL * onBeat.early && offBeat.decayDb >= onBeat.decayDb + HALF_BEAT_MIN_PUNCH_DB;
+  }
+  if (flip) {
+    beatTime += period / 2;
+    fit = refine();
   }
 
   beatTime += kickOnset(averageKick(envelope, gridBeats(beatTime, period, 0, lastBeat()), period));
@@ -132,17 +189,32 @@ export function fitBeatGrid(
   let anchors: GridAnchor[] | undefined;
   if (fit && (!steady || hasLocalShift(windows, fit))) {
     // A steady tempo with local shifts only needs small measured offsets; a drifting one is
-    // tracked. Either way the anchors must line the kicks up better than the straight grid.
+    // tracked. Either way the anchors must line the kicks up better than the straight grid,
+    // and must not leave a gap the tracker could only guess across.
     const candidate = steady
       ? shiftAnchors(envelope, beatTime, period, lastBeat())
       : trackAnchors(envelope, beatTime, period, lastBeat());
-    if (candidate.length >= 2) {
+    const widestGap = candidate.reduce((gap, a, i) => (i === 0 ? 0 : Math.max(gap, a.beat - candidate[i - 1].beat)), 0);
+    const localPeriods = candidate.slice(1).map((a, i) => (a.time - candidate[i].time) / (a.beat - candidate[i].beat));
+    const worstJump = localPeriods.reduce((worst, p, i) => (i === 0 ? 0 : Math.max(worst, Math.abs(p / localPeriods[i - 1] - 1))), 0);
+    if (candidate.length >= 2 && widestGap <= MAX_ANCHOR_GAP_BEATS && worstJump <= MAX_ANCHOR_TEMPO_JUMP) {
       const straight = alignmentScore(envelope, constantClock(beatTime, period), period, lastBeat());
       const anchored = alignmentScore(envelope, anchoredClock(candidate, period), period, lastBeat());
       if (anchored > straight + ALIGNMENT_MARGIN) anchors = candidate;
     }
   }
 
+  // Where the hit sits relative to the low-band grid, read on the final beats (the anchored
+  // ones on a drifting track); applied to the grid and its anchors alike, since the anchors are
+  // measured on the low band and would otherwise undo the move.
+  const finalClock = anchors ? anchoredClock(anchors, period) : constantClock(beatTime, period);
+  const beats = Array.from({ length: lastBeat() + 1 }, (_, k) => finalClock.timeOf(k));
+  const hitOffset = steepestRise(
+    averageKick(bandEnvelope(mono, sampleRate, TRANSIENT_BAND_HZ), beats, period),
+    Math.min(TRANSIENT_REACH_BEATS * period, TRANSIENT_REACH_S),
+  ) ?? 0;
+  beatTime = (((beatTime + hitOffset) % period) + period) % period;
+  anchors = anchors?.map((a) => ({ beat: a.beat, time: a.time + hitOffset }));
   return { bpm, period, beatTime, isConstant: !anchors, residualMs, coverage, anchors };
 }
 
@@ -310,6 +382,42 @@ function kickEnvelope(mono: Float32Array, sampleRate: number): KickEnvelope {
   return { values, rate: sampleRate / hop };
 }
 
+/**
+ * Energy envelope of a band of the signal at the kick envelope's resolution and smoothing
+ * (zero-phase filters, so an attack stays where it is).
+ */
+function bandEnvelope(mono: Float32Array, sampleRate: number, band: [number, number]): KickEnvelope {
+  const filtered = filtfilt(mono, [
+    ...BUTTERWORTH4_Q.map((q) => highpass(band[0], sampleRate, q)),
+    ...BUTTERWORTH4_Q.map((q) => lowpass(band[1], sampleRate, q)),
+  ]);
+  const hop = Math.max(1, Math.round(sampleRate / KICK_ENVELOPE_RATE));
+  const blocks = Math.floor(filtered.length / hop);
+  const energy = new Float64Array(blocks);
+  for (let j = 0; j < blocks; j++) {
+    let sum = 0;
+    for (let i = j * hop; i < (j + 1) * hop; i++) sum += filtered[i] * filtered[i];
+    energy[j] = sum / hop;
+  }
+  return { values: smoothEnvelope(energy), rate: sampleRate / hop };
+}
+
+/** Centred boxcar over KICK_ENVELOPE_SMOOTHING: a step's 50% point stays where the step is. */
+function smoothEnvelope(energy: Float64Array): Float32Array {
+  const blocks = energy.length;
+  const radius = Math.max(1, Math.round((KICK_ENVELOPE_SMOOTHING * KICK_ENVELOPE_RATE) / 2));
+  const values = new Float32Array(blocks);
+  let sum = 0;
+  for (let j = 0; j < Math.min(blocks, radius); j++) sum += energy[j];
+  for (let j = 0; j < blocks; j++) {
+    if (j + radius < blocks) sum += energy[j + radius];
+    if (j - radius - 1 >= 0) sum -= energy[j - radius - 1];
+    const count = Math.min(blocks - 1, j + radius) - Math.max(0, j - radius) + 1;
+    values[j] = sum / count;
+  }
+  return values;
+}
+
 function envelopeAt(envelope: KickEnvelope, time: number): number {
   const position = time * envelope.rate - 0.5;
   const i = Math.floor(position);
@@ -333,6 +441,86 @@ function averageKick(envelope: KickEnvelope, beatTimes: number[], period: number
 
 function gridBeats(beatTime: number, period: number, from: number, to: number): number[] {
   return Array.from({ length: Math.max(0, to - from + 1) }, (_, i) => beatTime + (from + i) * period);
+}
+
+/**
+ * Where the backbeat sits on a straight grid: 'beat' when the clap/snare onsets fold into one
+ * dominant peak on the beats, 'half' when that peak sits on the half-beats, undefined without a
+ * clear lone peak (no claps, or percussion on every eighth). See BACKBEAT_FOLD_BINS.
+ */
+export function backbeatPhase(
+  spectral: SpectralFeatures,
+  beatTime: number,
+  period: number,
+  lastBeat: number,
+): 'beat' | 'half' | undefined {
+  const frameRate = spectral.sampleRate / spectral.hop;
+  const onset = rectifiedDetrend(spectral.fluxMid, Math.round(frameRate));
+  const n = BACKBEAT_FOLD_BINS;
+  const bins = new Float64Array(n);
+  let total = 0;
+  const end = Math.min(onset.length, Math.ceil((beatTime + (lastBeat + 1) * period) * frameRate));
+  for (let i = Math.max(0, Math.floor(beatTime * frameRate)); i < end; i++) {
+    const value = onset[i];
+    if (value === 0) continue;
+    const position = (((((i / frameRate - beatTime) / period) / 2) % 1) + 1) % 1 * n;
+    const bin = Math.floor(position);
+    const frac = position - bin;
+    bins[bin % n] += value * (1 - frac);
+    bins[(bin + 1) % n] += value * frac;
+    total += value;
+  }
+  if (total === 0) return undefined;
+  const smoothed = (b: number) => bins[(b - 1 + n) % n] + 2 * bins[b] + bins[(b + 1) % n];
+  let peak = 0;
+  for (let b = 1; b < n; b++) if (smoothed(b) > smoothed(peak)) peak = b;
+  const minDistance = Math.round((BACKBEAT_PEAK_DISTANCE / 2) * n);
+  let second = -Infinity;
+  for (let b = 0; b < n; b++) {
+    const distance = Math.min((b - peak + n) % n, (peak - b + n) % n);
+    if (distance >= minDistance) second = Math.max(second, smoothed(b));
+  }
+  const sharpness = smoothed(peak) / ((4 * total) / n);
+  if (sharpness < MIN_BACKBEAT_SHARPNESS || smoothed(peak) < MIN_BACKBEAT_DOMINANCE * second) return undefined;
+  const offset = parabolicOffset(smoothed((peak - 1 + n) % n), smoothed(peak), smoothed((peak + 1) % n));
+  // Phase in beats, 0–2; only the position within a beat matters here.
+  const inBeat = ((((peak + offset) / n) * 2) % 1 + 1) % 1;
+  if (Math.abs(inBeat - 0.5) <= BACKBEAT_PHASE_TOLERANCE) return 'half';
+  if (inBeat <= BACKBEAT_PHASE_TOLERANCE || inBeat >= 1 - BACKBEAT_PHASE_TOLERANCE) return 'beat';
+  return undefined;
+}
+
+/**
+ * The hit in an averaged envelope (±half a beat around its beats): the middle of the steepest
+ * rise over TRANSIENT_RISE_S within ±`reach` s of the centre, relative to the centre. Averaged
+ * over hundreds of beats, the element locked to the beat keeps its attack while a louder hat or
+ * clap with any timing spread smears, so steepness, not level, names the hit. Null when nothing
+ * in the window climbs MIN_TRANSIENT_RISE of the window's range within TRANSIENT_RISE_S.
+ */
+function steepestRise(average: Float64Array, reach: number): number | null {
+  const half = (average.length - 1) / 2;
+  const samples = Math.max(1, Math.round(reach * KICK_ENVELOPE_RATE));
+  const step = Math.max(1, Math.round(TRANSIENT_RISE_S * KICK_ENVELOPE_RATE));
+  const lo = Math.max(step, half - samples);
+  const hi = Math.min(average.length - 1, half + samples);
+  let floor = Infinity;
+  let top = -Infinity;
+  for (let i = Math.max(0, lo - samples); i <= hi; i++) {
+    floor = Math.min(floor, average[i]);
+    top = Math.max(top, average[i]);
+  }
+  if (!(top > floor)) return null;
+  let best = -1;
+  let bestRise = MIN_TRANSIENT_RISE * (top - floor);
+  for (let i = lo; i <= hi; i++) {
+    const rise = average[i] - average[i - step];
+    if (rise > bestRise) {
+      bestRise = rise;
+      best = i;
+    }
+  }
+  if (best < 0) return null;
+  return (best - step / 2 - half) / KICK_ENVELOPE_RATE;
 }
 
 /**
@@ -375,18 +563,18 @@ function kickOnset(template: Float64Array): number {
 }
 
 /**
- * Attack of an averaged kick (±half a beat around its beats): where it crosses halfway from
- * its floor to its peak within an eighth of a beat of the centre, relative to the centre.
- * Null without a clear kick.
+ * Attack of an averaged hit (±half a beat around its beats): where it crosses halfway from
+ * its floor to its peak within `reachBeats` of the centre (an eighth of a beat by default),
+ * relative to the centre. Null without a clear hit.
  */
-function kickAttack(average: Float64Array): number | null {
+function kickAttack(average: Float64Array, reachBeats = 0.125, minPunch = MIN_WINDOW_PUNCH): number | null {
   const half = (average.length - 1) / 2;
-  const reach = Math.max(2, Math.round(half / 4));
+  const reach = Math.max(2, Math.round(2 * half * reachBeats));
   let peak = half;
   for (let i = half - reach; i <= half + reach; i++) if (average[i] > average[peak]) peak = i;
   let floor = average[peak];
   for (let i = Math.max(0, peak - 2 * reach); i <= peak; i++) floor = Math.min(floor, average[i]);
-  if (average[peak] <= floor * MIN_WINDOW_PUNCH) return null;
+  if (average[peak] <= floor * minPunch) return null;
 
   const level = floor + 0.5 * (average[peak] - floor);
   for (let i = peak; i > 0; i--) {
@@ -495,13 +683,16 @@ interface LineFit {
   accepted: WindowMeasurement[];
 }
 
+/** Windows a line needs; two still correct the period of a short clip (a test slice, a loop), where the fold alone is only good to ~0.2%. */
+const MIN_FIT_WINDOWS = 2;
+
 /** Weighted least squares of offset against beat, dropping outliers. */
 function fitRobustLine(windows: WindowMeasurement[]): LineFit | null {
   let accepted = windows.filter((w) => w.weight > 0);
   let fit: LineFit | null = null;
 
   for (let round = 0; round < 3; round++) {
-    if (accepted.length < 3) return fit;
+    if (accepted.length < MIN_FIT_WINDOWS) return fit;
     const totalWeight = accepted.reduce((s, w) => s + w.weight, 0);
     const beatMean = accepted.reduce((s, w) => s + w.weight * w.beat, 0) / totalWeight;
     const offsetMean = accepted.reduce((s, w) => s + w.weight * w.offset, 0) / totalWeight;

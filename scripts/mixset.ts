@@ -73,6 +73,7 @@ export function flagsFor(report: PairReport): string[] {
   if (report.kind === 'cut') flags.push('cut');
   if (report.lockAbandoned) flags.push('lock-abandoned');
   if (report.warnings.some((w) => /downbeat/i.test(w))) flags.push('downbeat?');
+  if (report.transientMs && report.transientMs.beats >= 8 && report.transientMs.p95 > 10) flags.push(`hits ${report.transientMs.p95.toFixed(0)} ms`);
   const grid = report.beatAlignmentMs;
   const phase = report.kickPhase;
   if (grid && grid.beats > 0 && phase && Number.isFinite(phase.offsetMs)) {
@@ -98,15 +99,15 @@ function cell(value: number | undefined, digits = 1): string {
 }
 
 export function markdownTable(rows: SetRow[]): string {
-  const header = ['#', 'outgoing → incoming', 'kind', 'bars', 'BPM', 'grid p95', 'phase', 'corr', 'hole', 'stack', 'fc err', 'LU', 'peak', 'flags'];
+  const header = ['#', 'outgoing → incoming', 'kind', 'bars', 'BPM', 'hit p95', 'grid p95', 'phase', 'corr', 'hole', 'stack', 'fc err', 'LU', 'peak', 'flags'];
   const lines = [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`];
   for (const row of rows) {
     if (row.error) {
-      lines.push(`| ${row.index} | ${row.outgoing} → ${row.incoming} | error | | | | | | | | | | | ${row.error} |`);
+      lines.push(`| ${row.index} | ${row.outgoing} → ${row.incoming} | error | | | | | | | | | | | | ${row.error} |`);
       continue;
     }
     lines.push(
-      `| ${row.index} | ${row.outgoing} → ${row.incoming} | ${row.kind} | ${row.overlapBars} | ${row.meetBpm.toFixed(1)} | ${cell(row.beatAlignmentMs?.p95)} (${row.beatAlignmentMs?.beats ?? 0}) | ${cell(row.kickPhase?.offsetMs)} | ${cell(row.kickPhase?.correlation, 2)} | ${cell(row.forecast?.measuredHoleDb)} | ${cell(row.forecast?.measuredExcessDb)} | ${cell(row.forecast?.rmsErrorDb)} | ${cell(row.loudnessDeviationLu)} | ${cell(row.masterPeakDb)} | ${row.flags.join(', ')} |`,
+      `| ${row.index} | ${row.outgoing} → ${row.incoming} | ${row.kind} | ${row.overlapBars} | ${row.meetBpm.toFixed(1)} | ${cell(row.transientMs?.p95)} (${row.transientMs?.beats ?? 0}) | ${cell(row.beatAlignmentMs?.p95)} (${row.beatAlignmentMs?.beats ?? 0}) | ${cell(row.kickPhase?.offsetMs)} | ${cell(row.kickPhase?.correlation, 2)} | ${cell(row.forecast?.measuredHoleDb)} | ${cell(row.forecast?.measuredExcessDb)} | ${cell(row.forecast?.rmsErrorDb)} | ${cell(row.loudnessDeviationLu)} | ${cell(row.masterPeakDb)} | ${row.flags.join(', ')} |`,
     );
   }
   return lines.join('\n');

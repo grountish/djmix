@@ -369,13 +369,23 @@ export async function renderWithRunner(
 ): Promise<AudioBuffer> {
   const quantum = 128 / ctx.sampleRate;
   const end = ctx.length / ctx.sampleRate;
-  const tick = Math.ceil(OFFLINE_TICK / quantum) * quantum;
-  for (let at = Math.ceil((ctx.currentTime + quantum) / tick) * tick; at < end; at += tick) {
-    ctx.suspend(at).then(async () => {
-      runner.dispatch(ctx.currentTime);
-      await Promise.all(players.map((player) => player.settled()));
-      await ctx.resume();
-    });
+  const tickQuanta = Math.ceil(OFFLINE_TICK / quantum);
+  // Each suspend time is computed from a whole number of render quanta: summing a tick length
+  // thousands of times drifts off the quantum grid in floating point, and a suspend off the
+  // grid is refused (which used to abort long renders).
+  const first = Math.ceil((ctx.currentTime + quantum) / (tickQuanta * quantum));
+  for (let n = first; (n * tickQuanta * 128) / ctx.sampleRate < end; n++) {
+    const at = (n * tickQuanta * 128) / ctx.sampleRate;
+    ctx
+      .suspend(at)
+      .then(async () => {
+        runner.dispatch(ctx.currentTime);
+        await Promise.all(players.map((player) => player.settled()));
+        await ctx.resume();
+      })
+      .catch((error: unknown) => {
+        console.warn(`[runner] offline suspend at ${at.toFixed(3)} s refused: ${(error as Error).message}`);
+      });
   }
   await Promise.all(players.map((player) => player.settled()));
   return ctx.startRendering();

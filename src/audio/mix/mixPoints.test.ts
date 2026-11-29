@@ -58,6 +58,28 @@ describe('chooseMixPoints', () => {
     expect(points.overlapBars).toBe(16);
   });
 
+  it('never lets a blend run past the end of a short incoming track', () => {
+    const incoming = phrases(['intro', 2, { kick: false }], ['drop', 24], ['drop', 2]);
+    for (const timing of ['end', 'now'] as const) {
+      const points = chooseMixPoints({ ...input, timing, incoming: { phrases: incoming, barCount: 28 } });
+      expect(points.overlapBars).toBeGreaterThan(0);
+      expect(points.incomingStartBar + points.overlapBars).toBeLessThanOrEqual(28);
+    }
+  });
+
+  it('brings a 4-bar kick intro in half a phrase before the outgoing line, so the drop lands on it', () => {
+    // 3 beatless bars, a 4-bar kick intro, then the drop: the incoming grid is regular from bar 7.
+    // The incoming enters on bar 3 while the outgoing is half a phrase before its line, the drop
+    // meets that line with the bass swap, and the phrase lines coincide from there on.
+    const incoming = phrases(['intro', 3, { kick: false }], ['intro', 4, { bass: false }], ['drop', 96]);
+    const points = chooseMixPoints({ ...input, incoming: { phrases: incoming, barCount: 103 } });
+    expect(points.incomingStartBar).toBe(3);
+    expect((points.outgoingStartBar + 4) % 8).toBe(0);
+    expect(points.overlapBars % 8).toBe(4);
+    expect(points.incomingStartBar + points.bassSwapBar).toBe(7);
+    expect((points.outgoingStartBar + points.bassSwapBar) % 8).toBe(0);
+  });
+
   it('cues past a beatless intro so the incoming track enters on its beat', () => {
     // 32 bars of pads, then the drop: a DJ starts a phrase before the drop, not at the top.
     const incoming = phrases(['intro', 32, { kick: false }], ['drop', 64], ['outro', 16]);

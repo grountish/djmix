@@ -14,6 +14,7 @@ import {
   samplePeakDb,
   shortTermLoudness,
   summarizeTransition,
+  transientOnsets,
 } from './metrics';
 
 const SAMPLE_RATE = 44100;
@@ -132,8 +133,13 @@ describe('beatAlignment', () => {
     const analysis = analyzeAudio(track.channels, track.sampleRate);
     const period = 60 / analysis.bpm;
     const grid = Array.from({ length: 120 }, (_, k) => analysis.firstBeatTime + k * period);
+    // The analyser sets the grid on the hit as heard (the steepest rise of the 1–5 kHz band); the
+    // metric reads the same band's 50% rise, within a millisecond or two of it. The low-band rise
+    // of this kick follows within a few milliseconds.
+    const hits = transientOnsets(track.channels[0], track.sampleRate, grid);
+    hits.forEach((hit, k) => expect(Math.abs(hit! - grid[k])).toBeLessThan(0.002));
     const onsets = kickOnsets(track.channels[0], track.sampleRate, grid);
-    onsets.forEach((onset, k) => expect(Math.abs(onset! - grid[k])).toBeLessThan(0.0003));
+    onsets.forEach((onset, k) => expect(Math.abs(onset! - grid[k])).toBeLessThan(0.005));
   });
 });
 
@@ -259,6 +265,7 @@ describe('summarizeTransition', () => {
     expect(metrics.truePeakDb).toBeLessThan(-1);
     expect(metrics.checks).toEqual({
       beatAlignment: true,
+      transientAlignment: true,
       phase: null,
       lowBand: true,
       loudness: true,
@@ -277,6 +284,7 @@ describe('summarizeTransition', () => {
     expect(metrics.samplePeakDb).toBeGreaterThan(0);
     expect(metrics.checks).toEqual({
       beatAlignment: false,
+      transientAlignment: false,
       phase: null,
       lowBand: false,
       loudness: false,

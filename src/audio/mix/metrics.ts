@@ -49,6 +49,15 @@ const KICK_ENVELOPE_SMOOTHING = 0.004;
 /** Kicks are searched within this share of a beat around each expected beat. */
 const KICK_SEARCH_BEATS = 0.25;
 /**
+ * The hit as heard: the 1–5 kHz band (the kick's click, claps, snares), the band the analyser
+ * sets the beat phase on. Two decks whose kicks have different attacks can read a few tens of
+ * milliseconds apart in the low band while their hits coincide; this is the alignment that
+ * matters to a listener.
+ */
+const TRANSIENT_BAND_HZ: [number, number] = [1000, 5000];
+const TRANSIENT_SEARCH_BEATS = 0.25;
+const TRANSIENT_SEARCH_MAX_S = 0.08;
+/**
  * A clear kick peaks this many times above the mean envelope just before its rise (from/to,
  * seconds before the 50% point). The mean, not the minimum: the ripple of a sustained bass tone
  * has deep troughs but a high mean.
@@ -107,6 +116,33 @@ function kickEnvelope(signal: Float32Array, sampleRate: number): KickEnvelope {
     energy[j] = sum / hop;
   }
 
+  const radius = Math.max(1, Math.round((KICK_ENVELOPE_SMOOTHING * KICK_ENVELOPE_RATE) / 2));
+  const values = new Float32Array(blocks);
+  let sum = 0;
+  for (let j = 0; j < Math.min(blocks, radius); j++) sum += energy[j];
+  for (let j = 0; j < blocks; j++) {
+    if (j + radius < blocks) sum += energy[j + radius];
+    if (j - radius - 1 >= 0) sum -= energy[j - radius - 1];
+    const count = Math.min(blocks - 1, j + radius) - Math.max(0, j - radius) + 1;
+    values[j] = sum / count;
+  }
+  return { values, rate: sampleRate / hop };
+}
+
+/** Energy envelope of a band, at the kick envelope's resolution and smoothing. */
+function bandEnvelope(signal: Float32Array, sampleRate: number, band: [number, number]): KickEnvelope {
+  const filtered = filtfilt(signal, [
+    ...BUTTERWORTH4_Q.map((q) => highpass(band[0], sampleRate, q)),
+    ...BUTTERWORTH4_Q.map((q) => lowpass(band[1], sampleRate, q)),
+  ]);
+  const hop = Math.max(1, Math.round(sampleRate / KICK_ENVELOPE_RATE));
+  const blocks = Math.floor(filtered.length / hop);
+  const energy = new Float64Array(blocks);
+  for (let j = 0; j < blocks; j++) {
+    let sum = 0;
+    for (let i = j * hop; i < (j + 1) * hop; i++) sum += filtered[i] * filtered[i];
+    energy[j] = sum / hop;
+  }
   const radius = Math.max(1, Math.round((KICK_ENVELOPE_SMOOTHING * KICK_ENVELOPE_RATE) / 2));
   const values = new Float32Array(blocks);
   let sum = 0;
@@ -189,11 +225,27 @@ export function kickOnsets(
   sampleRate: number,
   beatTimes: number[],
 ): (number | null)[] {
-  const envelope = kickEnvelope(signal, sampleRate);
+  return risesNear(kickEnvelope(signal, sampleRate), beatTimes, KICK_SEARCH_BEATS);
+}
+
+/**
+ * Onset times (seconds) of the hits as heard near each expected beat: the 50% rise of the 1–5 kHz
+ * envelope within ±¼ beat (see TRANSIENT_BAND_HZ). Null where the beat has no clear hit.
+ */
+export function transientOnsets(
+  signal: Float32Array,
+  sampleRate: number,
+  beatTimes: number[],
+): (number | null)[] {
+  return risesNear(bandEnvelope(signal, sampleRate, TRANSIENT_BAND_HZ), beatTimes, TRANSIENT_SEARCH_BEATS, TRANSIENT_SEARCH_MAX_S);
+}
+
+/** The 50% rise of an envelope's hits near each beat, averaged over neighbouring beats (see kickOnsets). */
+function risesNear(envelope: KickEnvelope, beatTimes: number[], searchBeats: number, maxSearchSeconds = Infinity): (number | null)[] {
   const lengths = beatLengths(beatTimes);
   // Segments span ±½ beat, so the floor before a peak at -¼ beat is still inside.
   const halfOf = (k: number) => Math.round((lengths[k] / 2) * envelope.rate);
-  const reachOf = (k: number) => Math.round(KICK_SEARCH_BEATS * lengths[k] * envelope.rate);
+  const reachOf = (k: number) => Math.round(Math.min(searchBeats * lengths[k], maxSearchSeconds) * envelope.rate);
   const averageAround = (k: number, beats: number[]) => {
     const half = halfOf(k);
     const out = new Float64Array(2 * half + 1);
@@ -255,8 +307,20 @@ export function beatAlignment(
   sampleRate: number,
   beatTimes: number[],
 ): BeatAlignment {
-  const onsetsA = kickOnsets(a, sampleRate, beatTimes);
-  const onsetsB = kickOnsets(b, sampleRate, beatTimes);
+  return alignmentOf(kickOnsets(a, sampleRate, beatTimes), kickOnsets(b, sampleRate, beatTimes));
+}
+
+/** Per-beat offset of the hits as heard (see transientOnsets) between two signals, b − a. */
+export function transientAlignment(
+  a: Float32Array,
+  b: Float32Array,
+  sampleRate: number,
+  beatTimes: number[],
+): BeatAlignment {
+  return alignmentOf(transientOnsets(a, sampleRate, beatTimes), transientOnsets(b, sampleRate, beatTimes));
+}
+
+function alignmentOf(onsetsA: (number | null)[], onsetsB: (number | null)[]): BeatAlignment {
   const beats: BeatOffset[] = [];
   onsetsA.forEach((onsetA, beat) => {
     const onsetB = onsetsB[beat];
@@ -759,6 +823,8 @@ export const MIN_ALIGNED_BEATS = 8;
 export interface TransitionChecks {
   /** null when too few beats had a clear kick on both decks to judge. */
   beatAlignment: boolean | null;
+  /** The hits as heard (1–5 kHz attacks) within the target; null when too few beats had one on both decks. */
+  transientAlignment: boolean | null;
   /** Grid-free kick phase offset within the target; null without a usable phase (or no period given). */
   phase: boolean | null;
   lowBand: boolean;
@@ -773,6 +839,8 @@ export interface TransitionChecks {
 
 export interface TransitionMetrics {
   alignment: BeatAlignment;
+  /** Alignment of the hits as heard (1–5 kHz attacks), the one a listener judges. */
+  transient: BeatAlignment;
   /** Kick offset read from the beat period alone (see kickPhaseOffset); absent without a period. */
   phase?: PhaseOffset;
   collisions: LowBandCollisions;
@@ -801,6 +869,7 @@ export function summarizeTransition(
 ): TransitionMetrics {
   const { sampleRate, overlapBeatTimes, timingTaps, levelTaps, master } = input;
   const alignment = beatAlignment(timingTaps.outgoing, timingTaps.incoming, sampleRate, overlapBeatTimes);
+  const transient = transientAlignment(timingTaps.outgoing, timingTaps.incoming, sampleRate, overlapBeatTimes);
   const phase =
     input.periodSeconds !== undefined
       ? kickPhaseOffset(timingTaps.outgoing, timingTaps.incoming, sampleRate, input.periodSeconds, input.overlapStart, input.overlapEnd)
@@ -824,6 +893,8 @@ export function summarizeTransition(
     // p95, not the single worst beat: one misread kick in a hundred is the metric, not the mix.
     beatAlignment:
       alignment.summary.count < MIN_ALIGNED_BEATS ? null : alignment.summary.p95AbsMs < targets.maxBeatErrorMs,
+    transientAlignment:
+      transient.summary.count < MIN_ALIGNED_BEATS ? null : transient.summary.p95AbsMs < targets.maxBeatErrorMs,
     phase: phase && Number.isFinite(phase.offsetMs) ? Math.abs(phase.offsetMs) < targets.maxBeatErrorMs : null,
     lowBand: unexpectedCollisionBeats.length === 0,
     // A planned blend walks from one track's level to the other's; with a forecast to judge
@@ -835,6 +906,7 @@ export function summarizeTransition(
   };
   return {
     alignment,
+    transient,
     ...(phase ? { phase } : {}),
     collisions,
     unexpectedCollisionBeats,

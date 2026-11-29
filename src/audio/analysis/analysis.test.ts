@@ -59,6 +59,20 @@ describe('track analysis', () => {
     ]);
   });
 
+  it('puts the beat on the claps, not on a harder off-beat bass stab', () => {
+    // The stabs are louder and more percussive than the kick, so both the onset fold and the
+    // punch rule would put the grid on the off-beats; the claps on 2 and 4 settle it.
+    const bpm = 126;
+    const track = synthesizeTrack({
+      bpm,
+      firstDownbeat: 0.5,
+      sections: [{ bars: 64, kick: true, clap: true, bass: true, chords: true, offbeatStab: true }],
+    });
+    const analysis = analyzeAudio(track.channels, track.sampleRate);
+    expect(analysis.bpm).toBeCloseTo(bpm, 2);
+    expect(Math.abs(barPhaseError(analysis.firstBeatTime, 0.5, bpm))).toBeLessThan(0.01);
+  });
+
   it('keeps slower house in its own octave', () => {
     const track = synthesizeTrack({ bpm: 100, firstDownbeat: 1.234, sections: HOUSE_ARRANGEMENT });
     expect(analyzeAudio(track.channels, track.sampleRate).bpm).toBeCloseTo(100, 2);

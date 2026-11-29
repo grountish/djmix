@@ -6,7 +6,7 @@ import { downsampleForAnalysis, toMono } from './dsp';
 import { measureLoudness } from './loudness';
 import { computeSpectralFeatures } from './spectrum';
 import { analyzeStructure } from './structure';
-import { applyTempoHint, estimateTempo } from './tempo';
+import { applyTempoHint, estimateTempo, refineTempoClass } from './tempo';
 import { ANALYZER_VERSION, type AnalysisHints, type AudioAnalysis } from './types';
 
 /**
@@ -19,7 +19,8 @@ export function analyzeAudio(channels: Float32Array[], sampleRate: number, hints
   const reduced = downsampleForAnalysis(mono, sampleRate);
   const spectral = computeSpectralFeatures(reduced.samples, reduced.sampleRate);
 
-  const bpmEstimate = applyTempoHint(estimateTempo(spectral.flux, spectral.sampleRate / spectral.hop), hints.bpm);
+  const coarseBpm = estimateTempo(spectral.flux, spectral.sampleRate / spectral.hop);
+  const bpmEstimate = applyTempoHint(refineTempoClass(coarseBpm, spectral, hints.bpm), hints.bpm);
   const grid = fitBeatGrid(mono, sampleRate, spectral, bpmEstimate);
   const clock =
     grid.anchors && grid.anchors.length >= 2

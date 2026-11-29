@@ -9,6 +9,8 @@ export interface SyntheticSection {
   hats?: boolean;
   bass?: boolean;
   chords?: boolean;
+  /** A short, hard low stab on every off-beat eighth, louder and more percussive than the kick. */
+  offbeatStab?: boolean;
 }
 
 export interface SyntheticTrackOptions {
@@ -68,6 +70,7 @@ export function synthesizeTrack(options: SyntheticTrackOptions): SyntheticTrack 
         if (section.kick) addKick(out, sampleRate, time);
         if (section.clap && beat % 2 === 1) addNoiseHit(out, sampleRate, time, 0.3, 0.05, 1, noise);
         if (section.hats) addNoiseHit(out, sampleRate, time + period / 2, 0.12, 0.02, 2, noise);
+        if (section.offbeatStab) addStab(out, sampleRate, time + period / 2);
         if (section.bass) {
           addTone(out, sampleRate, [midiHz(harmony.bass)], time + 0.25 * period, 0.65 * period, 0.35);
         }
@@ -93,6 +96,16 @@ function addKick(out: Float32Array, sampleRate: number, time: number): void {
     phase += (2 * Math.PI * (50 + 100 * Math.exp(-t / 0.03))) / sampleRate;
     const attack = Math.min(1, t / 0.001);
     out[start + i] += 0.8 * attack * Math.exp(-t / 0.15) * Math.sin(phase);
+  }
+}
+
+/** A 55 Hz stab with a hard attack and a fast decay: a kick-like low hit without the kick's pitch sweep. */
+function addStab(out: Float32Array, sampleRate: number, time: number): void {
+  const start = Math.round(time * sampleRate);
+  const length = Math.round(0.2 * sampleRate);
+  for (let i = 0; i < length && start + i < out.length; i++) {
+    const t = i / sampleRate;
+    out[start + i] += 1.0 * Math.min(1, t / 0.0005) * Math.exp(-t / 0.05) * Math.sin(2 * Math.PI * 55 * t);
   }
 }
 

@@ -264,9 +264,10 @@ const MAX_BASS_HOLE_DB = 30;
 const BASS_HOLE_BARS = 2;
 /**
  * Per overlap bar after either track's phrase lines stop meeting the other's: a grid that
- * moves (a 4-bar break) inside the blend puts every phrase after it half a phrase off.
+ * moves (a 4-bar break) inside the blend puts every phrase after it half a phrase off. A bar
+ * each: a drop landing on the swap (10) no longer buys a phrase of misaligned phrases.
  */
-const PHRASE_DRIFT_WEIGHT = 0.5;
+const PHRASE_DRIFT_WEIGHT = 1;
 
 /**
  * Where to mix. Both tracks change on their phrase grids at the same moment. Every
@@ -344,6 +345,8 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
     const trackBar = (bar: number) => loopedTrackBar(loop, bar);
     const { kick: kickIn, full: fullIn, lowDb: incomingLow, entries, drop, cues, isLine: isLineIn } = incomingView(intro);
     const introEnd = intro ? intro.startBar + intro.bars * (intro.repeats + 1) : 0;
+    // Bars the incoming track can play along its (looped) timeline: a blend must not run past its end.
+    const incomingBars = incoming.barCount + (intro ? intro.repeats * intro.bars : 0);
     const kickAt = (bar: number) => !kickOut || kickOut[trackBar(bar)];
     // The loop runs on until the deck is stopped; the overlap must begin by its first repeat
     // so that everything before the overlap is the track as it is (countdowns rely on it).
@@ -384,7 +387,11 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
           input.timing === 'now' ? LATE_WEIGHT * (start - (firstEntry ?? start)) : loop ? 0 : EARLY_WEIGHT * (latest - start);
         const driftOut = drift(isLineOut, start, overlap);
         for (const cue of cues) {
-          const drifted = PHRASE_DRIFT_WEIGHT * Math.max(driftOut, drift(isLineIn, cue, overlap));
+          if (cue + overlap > incomingBars) continue;
+          // An irregular stretch after the cue is bridged by starting the outgoing early (see
+          // irregularLead); the incoming grid then meets the outgoing lines, so it doesn't drift.
+          const bridged = !loop && !intro && bridgeableLead(gridIn, cue, start, earliest) > 0;
+          const drifted = PHRASE_DRIFT_WEIGHT * Math.max(driftOut, bridged ? 0 : drift(isLineIn, cue, overlap));
           for (const swap of swapCandidates(overlap, cue, entries, start, exits)) {
             // The intro loop is over by the swap: the incoming bass comes in with the track playing on.
             if (intro && introEnd > cue + swap) continue;
@@ -463,9 +470,14 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
       best.outgoingStartBar - gridIn.pickup >= earliest
         ? gridIn.pickup
         : 0;
+    // A cue on an irregular section (a 4-bar kick intro before the drop, say) would put every
+    // phrase after it off the outgoing grid. The incoming track still enters there, but the
+    // outgoing starts that many bars before its own line, so the incoming's regular grid lands
+    // on the outgoing lines from its first regular line on (a pickup of up to half a phrase).
+    const shift = pickup > 0 || best.incomingLoop || best.outgoingLoop ? 0 : bridgeableLead(gridIn, best.incomingStartBar, best.outgoingStartBar, earliest);
     return {
-      overlapBars: best.overlapBars + pickup,
-      outgoingStartBar: best.outgoingStartBar - pickup,
+      overlapBars: best.overlapBars + pickup + shift,
+      outgoingStartBar: best.outgoingStartBar - pickup - shift,
       incomingStartBar: best.incomingStartBar - pickup,
       bassSwapBar: best.bassSwapBar + pickup,
       ...(best.outgoingLoop ? { outgoingLoop: best.outgoingLoop } : {}),
@@ -487,6 +499,31 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
     if (cut >= outgoing.barCount) cut = Math.min(Math.max(earliest, 0), Math.max(0, outgoing.barCount - 1));
   }
   return { overlapBars: 0, outgoingStartBar: cut, incomingStartBar: Math.min(drop, latestCue), bassSwapBar: 0 };
+}
+
+/** Longest irregular stretch after a cue that is bridged by starting the outgoing track early. */
+const MAX_IRREGULAR_LEAD_BARS = PHRASE_BARS / 2;
+
+/** The lead the outgoing track can give before `start` for the cue's irregular stretch (0 when none, or unreachable). */
+function bridgeableLead(grid: PhraseGrid, cue: number, start: number, earliest: number): number {
+  const lead = irregularLead(grid, cue);
+  return lead > 0 && start - lead >= earliest ? lead : 0;
+}
+
+/**
+ * Bars from `cue` to the incoming track's first regular phrase line after it (one followed by
+ * another a phrase later, or the last), modulo a phrase: 0 when the grid from the cue on is
+ * regular, else the lead the outgoing track needs so both grids meet there (see chooseMixPoints).
+ */
+function irregularLead(grid: PhraseGrid, cue: number): number {
+  const { lines } = grid;
+  for (let i = lines.indexOf(cue); i >= 0 && i < lines.length; i++) {
+    const regular = i === lines.length - 1 || lines[i + 1] === lines[i] + PHRASE_BARS;
+    if (!regular) continue;
+    const lead = (lines[i] - cue) % PHRASE_BARS;
+    return lead > 0 && lead <= MAX_IRREGULAR_LEAD_BARS ? lead : 0;
+  }
+  return 0;
 }
 
 /** Phrases of the outgoing track that can be looped, latest first. None without kick information. */
