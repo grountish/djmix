@@ -10,6 +10,16 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session 2b05fa23 — beat grid / downbeat / phrase correctness audit — IN PROGRESS (2026-11-29)
+
+Auditing every library track's grid against Traktor's tag grid and madmom (neural beat/downbeat
+tracker) and fixing the analyser where the referees agree against it: half-beat flips (Silk, Big
+Deal, …), downbeats half a bar off (True South, Mirrorball), 3:2 tempo readings (Calor, Wudang, …).
+Files: `src/audio/analysis/beatGrid.ts`, `downbeat.ts`, `tempo.ts`, `structure.ts`,
+`analyzeAudio.ts`, `types.ts` (ANALYZER_VERSION), their tests, `fixtures/analysis-baseline.json`,
+`scripts/analyzeCheck.ts`, possibly `src/audio/mix/mixPoints.ts` (planner invariants) and a new
+`scripts/gridAudit.ts`. Throwaway `zz_*.ts` at the repo root meanwhile.
+
 ## Session 62fae4bc — loop seam glitch — DONE `060a4c9` (2026-10-30)
 
 `DeckPlayer.scheduleJump` keeps the target in step when the jump rounds up to a render-quantum
