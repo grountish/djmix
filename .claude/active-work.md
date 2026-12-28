@@ -10,11 +10,16 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — Mix now always blends, held set tempo, broken-beat kicks — IN PROGRESS (2026-12-28)
+## Session e197f950 — Mix now always blends, held set tempo, broken-beat kicks — DONE `bdb8217` (2026-12-28)
 
-Files: `src/audio/mix/{mixPoints,planner,runner,tempoPlan,templates,sequencer}.ts`, `automixController.ts`,
-`analysis/structure.ts`, `store/{AppContext,useAutoDj,mixerPrefs}`, `App.tsx`, `index.css` + tests. Built in a
-scratch copy and applied in one go, so the running app reloads once.
+Mix now starts on the next 8-bar line and jumps the outgoing deck back near its end (`replayCandidates`);
+a track already silent is followed at once. `HOLD` in the top bar keeps a BPM (`PlanPolicy.holdBpm`).
+Analyser v12 labels broken beats; v11 results stay in use until re-analysed. Design notes:
+`docs/AUTOMIX_PLAN.md`. The feature-log page is still gone from the site, so no entry there. Every file is free.
+
+Seen in the working tree, not registered here and not part of that commit: uncommitted work on a
+"prepared Auto" (`analysis/deep.ts`, `mix/prepare.ts`, `store/preparation.ts`, `usePreparedAuto.ts`, …).
+Leave those files to whoever is on them.
 
 ## Session e197f950 — "Fields" is 140, not 70 — DONE `69cef58` (2026-12-28)
 
