@@ -1,9 +1,9 @@
 /** Bumped whenever analysis output changes, so cached results are recomputed. */
-export const ANALYZER_VERSION = 10;
+export const ANALYZER_VERSION = 11;
 
 /** What is known about a track before it is analysed (its file tags). */
 export interface AnalysisHints {
-  /** Tempo tagged in the file; settles the octave of the estimate (see `applyTempoHint`). */
+  /** Tempo tagged in the file; can double the estimate, never halve it (see `applyTempoHint`). */
   bpm?: number;
 }
 

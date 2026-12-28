@@ -80,6 +80,13 @@ const TRANSIENT_RISE_S = 0.005;
 const MIN_TRANSIENT_RISE = 0.1;
 const CONSTANT_TEMPO_MAX_RESIDUAL_MS = 3;
 /**
+ * Anchors, measured on the low band, are dropped when the audible hit, averaged over the beats,
+ * attacks this many times more steeply on the straight grid than on the anchored one: sections
+ * with different low ends (a bass stab for the kick) look like shifts there, while the claps run
+ * straight through. Twice is deliberate: several library tracks sit at 1.2–1.8.
+ */
+const STEADY_HIT_MARGIN = 2;
+/**
  * Kicks this far off the straight grid in consecutive windows are a real local shift (an edit,
  * a re-recorded section), not noise: the robust fit would drop them as outliers, so they are
  * checked separately and turn the grid into measured anchors.
@@ -207,12 +214,22 @@ export function fitBeatGrid(
   // Where the hit sits relative to the low-band grid, read on the final beats (the anchored
   // ones on a drifting track); applied to the grid and its anchors alike, since the anchors are
   // measured on the low band and would otherwise undo the move.
-  const finalClock = anchors ? anchoredClock(anchors, period) : constantClock(beatTime, period);
-  const beats = Array.from({ length: lastBeat() + 1 }, (_, k) => finalClock.timeOf(k));
-  const hitOffset = steepestRise(
-    averageKick(bandEnvelope(mono, sampleRate, TRANSIENT_BAND_HZ), beats, period),
-    Math.min(TRANSIENT_REACH_BEATS * period, TRANSIENT_REACH_S),
-  ) ?? 0;
+  const hits = bandEnvelope(mono, sampleRate, TRANSIENT_BAND_HZ);
+  const hitOn = (clock: BeatClock) =>
+    steepestRise(
+      averageKick(hits, Array.from({ length: lastBeat() + 1 }, (_, k) => clock.timeOf(k)), period),
+      Math.min(TRANSIENT_REACH_BEATS * period, TRANSIENT_REACH_S),
+    );
+  let hit = hitOn(anchors ? anchoredClock(anchors, period) : constantClock(beatTime, period));
+  if (anchors) {
+    // The low band moved between sections; if the audible hit did not, the straight grid holds.
+    const straightHit = hitOn(constantClock(beatTime, period));
+    if (straightHit && straightHit.rise >= STEADY_HIT_MARGIN * (hit?.rise ?? 0)) {
+      anchors = undefined;
+      hit = straightHit;
+    }
+  }
+  const hitOffset = hit?.offset ?? 0;
   beatTime = (((beatTime + hitOffset) % period) + period) % period;
   anchors = anchors?.map((a) => ({ beat: a.beat, time: a.time + hitOffset }));
   return { bpm, period, beatTime, isConstant: !anchors, residualMs, coverage, anchors };
@@ -495,9 +512,10 @@ export function backbeatPhase(
  * rise over TRANSIENT_RISE_S within ±`reach` s of the centre, relative to the centre. Averaged
  * over hundreds of beats, the element locked to the beat keeps its attack while a louder hat or
  * clap with any timing spread smears, so steepness, not level, names the hit. Null when nothing
- * in the window climbs MIN_TRANSIENT_RISE of the window's range within TRANSIENT_RISE_S.
+ * in the window climbs MIN_TRANSIENT_RISE of the window's range within TRANSIENT_RISE_S. `rise` is
+ * how far it climbs there: on the same beats, a better clock smears the hit less and rises more.
  */
-function steepestRise(average: Float64Array, reach: number): number | null {
+function steepestRise(average: Float64Array, reach: number): { offset: number; rise: number } | null {
   const half = (average.length - 1) / 2;
   const samples = Math.max(1, Math.round(reach * KICK_ENVELOPE_RATE));
   const step = Math.max(1, Math.round(TRANSIENT_RISE_S * KICK_ENVELOPE_RATE));
@@ -520,7 +538,7 @@ function steepestRise(average: Float64Array, reach: number): number | null {
     }
   }
   if (best < 0) return null;
-  return (best - step / 2 - half) / KICK_ENVELOPE_RATE;
+  return { offset: (best - step / 2 - half) / KICK_ENVELOPE_RATE, rise: bestRise };
 }
 
 /**

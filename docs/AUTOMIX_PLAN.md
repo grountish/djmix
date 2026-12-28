@@ -309,6 +309,8 @@ labels on real arrangements. Deck sync for drifting tracks uses anchors in Phase
   the user's in-app corrections the analyser still needs).
 - **Analysis**: a tagged tempo settles the octave of the estimate (`applyTempoHint`);
   `ANALYZER_VERSION = 8`.
+  Since version 11 a tag can only double the estimate (Calor 180, Wudang 190), never halve it:
+  "Fields" is 140, not the tagged 70. Slower than 85 BPM is a hand correction (÷2 on the deck).
 - Flagged for ears from the set: Sunswell → Silk (grid metric sees 10 clear beats; the
   grid-free offset is ≈ half a beat) and Pantalón → True South (grid 5 ms vs grid-free 12 ms).
   Renders in `mixlab-out/2026-10-18-balance/`.

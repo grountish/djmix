@@ -11,7 +11,7 @@ import { ANALYZER_VERSION, type AnalysisHints, type AudioAnalysis } from './type
 
 /**
  * Full track analysis from raw channel data. Pure and synchronous: runs in a worker or Node.
- * `hints` carries what the file's tags say (a tagged tempo settles the octave).
+ * `hints` carries what the file's tags say (a tagged tempo can double the estimate).
  */
 export function analyzeAudio(channels: Float32Array[], sampleRate: number, hints: AnalysisHints = {}): AudioAnalysis {
   const mono = toMono(channels);

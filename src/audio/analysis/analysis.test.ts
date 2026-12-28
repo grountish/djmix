@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { analyzeAudio } from './analyzeAudio';
 import { anchoredClock } from './beatClock';
 import { measureLoudness } from './loudness';
+import { BUTTERWORTH4_Q, filtfilt, lowpass } from './dsp';
 import { synthesizeTrack, type SyntheticSection } from './syntheticTrack';
 
 const FULL = { kick: true, clap: true, hats: true, bass: true, chords: true };
@@ -109,6 +110,31 @@ describe('track analysis', () => {
     });
     expect(analysis.phrases.map((p) => p.startBar)).toEqual([0, 16, 48, 72, 120]);
   });
+
+  it('keeps the straight grid when only the low end moves between sections', () => {
+    // The claps never move; the low end hits late, early or on time by section (other bass sounds).
+    const lagsMs = [-20, 25, 0, 25, -20];
+    const sectionBeats = 16 * 4;
+    const bpm = 140;
+    const layer = (part: { kick?: boolean; clap?: boolean; hats?: boolean }) =>
+      synthesizeTrack({ bpm, firstDownbeat: 0.4, sections: [{ bars: 16 * lagsMs.length, ...part }] });
+    const tops = layer({ clap: true, hats: true });
+    const { sampleRate } = tops;
+    const low = filtfilt(layer({ kick: true }).channels[0], BUTTERWORTH4_Q.map((q) => lowpass(150, sampleRate, q)));
+    const cut = (section: number) => Math.round((tops.beatTimes[section * sectionBeats] - 0.1) * sampleRate);
+    const mix = tops.channels[0].slice();
+    lagsMs.forEach((ms, section) => {
+      const lag = Math.round((ms / 1000) * sampleRate);
+      for (let i = cut(section); i < cut(section + 1); i++) mix[i] += low[i - lag] ?? 0;
+    });
+
+    const analysis = analyzeAudio([mix, mix.slice()], sampleRate);
+    expect(analysis.bpm).toBeCloseTo(bpm, 1);
+    expect(analysis.tempo.isConstant).toBe(true);
+    const period = 60 / bpm;
+    const phase = ((((analysis.firstBeatTime - 0.4) % period) + period * 1.5) % period) - period / 2;
+    expect(Math.abs(phase)).toBeLessThan(0.004);
+  }, 20_000);
 
   it('follows a locally shifted section without miscounting beats', () => {
     // A steady track whose bars 48–80 sit 8 ms late (an edit), then back on the grid.

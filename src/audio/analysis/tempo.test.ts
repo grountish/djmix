@@ -6,12 +6,19 @@ import { downsampleForAnalysis, toMono } from './dsp';
 import { applyTempoHint, normalizeBpm, refineTempoClass } from './tempo';
 
 describe('applyTempoHint', () => {
-  it('picks the octave of the estimate a tag names', () => {
-    expect(applyTempoHint(140, 70)).toBe(70);
+  it('doubles the estimate when the tag names its double', () => {
+    expect(applyTempoHint(90, 180)).toBe(180);
     expect(applyTempoHint(85, 170)).toBe(170);
     expect(applyTempoHint(124, 124)).toBe(124);
-    // Tags are rounded; 5% off still names the octave.
-    expect(applyTempoHint(140.2, 72)).toBeCloseTo(70.1, 6);
+    // Tags are rounded; 5% off still names the double.
+    expect(applyTempoHint(95.1, 185)).toBeCloseTo(190.2, 6);
+  });
+
+  it('never halves the estimate: a 140 BPM track tagged 70 stays at 140', () => {
+    expect(applyTempoHint(140, 70)).toBe(140);
+    expect(applyTempoHint(139.8, 70)).toBe(139.8);
+    expect(applyTempoHint(170, 85)).toBe(170);
+    expect(applyTempoHint(112.4, 56)).toBe(112.4);
   });
 
   it('leaves the estimate alone when the tag names no octave of it', () => {
@@ -24,19 +31,23 @@ describe('applyTempoHint', () => {
     expect(applyTempoHint(124, NaN)).toBe(124);
   });
 
-  it('is what the analyser applies: a tagged 70 BPM keeps a half-time track out of the 85–175 fold', () => {
-    const sections = [{ bars: 24, kick: true, clap: true, hats: true, bass: true, chords: true }];
-    const track = synthesizeTrack({ bpm: 70, firstDownbeat: 0.4, sections });
-    const untagged = analyzeAudio(track.channels, track.sampleRate);
+  it('is what the analyser applies: a half-time tag does not move a 140 BPM track', () => {
+    const sections = [{ bars: 48, kick: true, clap: true, hats: true, bass: true, chords: true }];
+    const track = synthesizeTrack({ bpm: 140, firstDownbeat: 0.4, sections });
     const tagged = analyzeAudio(track.channels, track.sampleRate, { bpm: 70 });
-    expect(normalizeBpm(70)).toBe(140);
-    expect(untagged.bpm).toBeCloseTo(140, 1);
-    expect(tagged.bpm).toBeCloseTo(70, 1);
-    // The same grid at half the beats: bars line up with the true downbeats.
-    const bar = (4 * 60) / 70;
+    expect(tagged.bpm).toBeCloseTo(140, 1);
+    expect(tagged).toEqual(analyzeAudio(track.channels, track.sampleRate));
+    const bar = (4 * 60) / 140;
     const phase = ((((tagged.firstBeatTime - 0.4) % bar) + bar * 1.5) % bar) - bar / 2;
     expect(Math.abs(phase)).toBeLessThan(0.01);
-  });
+  }, 20_000);
+
+  it('is what the analyser applies: a tagged 180 BPM is not folded down to 90', () => {
+    expect(normalizeBpm(180)).toBe(90);
+    const sections = [{ bars: 48, kick: true, clap: true, hats: true, bass: true, chords: true }];
+    const track = synthesizeTrack({ bpm: 180, firstDownbeat: 0.4, sections });
+    expect(analyzeAudio(track.channels, track.sampleRate, { bpm: 180 }).bpm).toBeCloseTo(180, 1);
+  }, 20_000);
 });
 
 describe('refineTempoClass', () => {
@@ -56,10 +67,10 @@ describe('refineTempoClass', () => {
     expect(applyTempoHint(refined, 180)).toBeCloseTo(180, 0);
   });
 
-  it('moves a 4:3 reading too, and lets the tag pick the octave afterwards', () => {
-    // 65 BPM heard as 86.7; the class is 130/65 and the tag settles the octave.
+  it('moves a 4:3 reading too; a half-time tag names the class but does not halve the tempo', () => {
+    // 130 BPM heard as 86.7 and tagged 65: the tag helps to pick the class, the fold the octave.
     const refined = refineTempoClass(86.67, spectralOf(130), 65);
-    expect(applyTempoHint(refined, 65)).toBeCloseTo(65, 0);
+    expect(applyTempoHint(refined, 65)).toBeCloseTo(130, 0);
   });
 
   it('leaves a correct estimate alone', () => {
