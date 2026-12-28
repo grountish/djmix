@@ -15,6 +15,7 @@ import type {
 import { effectiveAnalysis } from '@/audio/analysis/overrides';
 import { mergeTracks } from './library';
 import { clampHoldBpm, loadMixerPrefs, type MixerPrefs, saveMixerPrefs, type TempoHold } from './mixerPrefs';
+import { placeInQueue } from './queue';
 import {
   getDeckLoop,
   loadAudioBufferToDeck,
@@ -520,6 +521,8 @@ interface AppContextValue {
     addToQueue: (trackId: string) => void;
     removeFromQueue: (trackId: string) => void;
     moveInQueue: (trackId: string, offset: number) => void;
+    /** Queues a track right before another one, or last (null); moves it when it is queued already. */
+    placeInQueue: (trackId: string, before: string | null) => void;
     /** Orders the queue for the set's direction, continuing from the playing track. */
     smartOrderQueue: () => void;
     setAutomixDirection: (direction: TempoDirection) => void;
@@ -1160,6 +1163,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         queue.splice(to, 0, queue.splice(from, 1)[0]);
         dispatch({ type: 'SET_QUEUE', queue });
       },
+      [state.queue],
+    ),
+
+    placeInQueue: useCallback(
+      (trackId: string, before: string | null) => dispatch({ type: 'SET_QUEUE', queue: placeInQueue(state.queue, trackId, before) }),
       [state.queue],
     ),
 

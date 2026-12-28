@@ -6,9 +6,13 @@ import type { TempoDirection } from '@/audio/mix/sequencer';
 import { trackKey } from '@/store/library';
 import { type Playlist, playlistTracks } from '@/store/playlists';
 import type { PlaylistActions } from '@/store/usePlaylists';
+import { loadQueuePinned, saveQueuePinned } from '@/store/queue';
 import { TRACK_DRAG_TYPE, formatTime } from './Deck';
 import { KeyBadge } from './KeyBadge';
+import { PinIcon } from './PinIcon';
 import { PlaylistTree } from './PlaylistTree';
+import { QueueOrder } from './QueueOrder';
+import { QueuePanel } from './QueuePanel';
 
 type DeckId = 'A' | 'B';
 type View = 'collection' | 'queue' | 'history' | 'playlist';
@@ -39,6 +43,7 @@ interface BrowserProps {
   onLoad: (deck: DeckId, track: Track) => void;
   onToggleQueue: (trackId: string) => void;
   onMoveInQueue: (trackId: string, offset: number) => void;
+  onPlaceInQueue: (trackId: string, before: string | null) => void;
   onSetReference: (trackId: string | null) => void;
   onDirectionChange: (direction: TempoDirection) => void;
   onSmartOrder: () => void;
@@ -96,7 +101,7 @@ function matches(track: Track, filter: FilterOptions): boolean {
 
 /**
  * Track browser: a tree of views on the left (collection, the automix queue, what has played, the
- * playlists) and a sortable track list on the right. Rows load with a double-click or a drag onto a
+ * playlists), a sortable track list, and on the right the queue when it is pinned. Rows load with a double-click or a drag onto a
  * deck; the hover buttons load, queue and set the reference track.
  */
 export const Browser = memo(function Browser({
@@ -120,11 +125,13 @@ export const Browser = memo(function Browser({
   onLoad,
   onToggleQueue,
   onMoveInQueue,
+  onPlaceInQueue,
   onSetReference,
   onDirectionChange,
   onSmartOrder,
 }: BrowserProps) {
   const [openView, setView] = useState<View>('collection');
+  const [queuePinned, setQueuePinned] = useState(loadQueuePinned);
   const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
   const [renamingId, setRenamingId] = useState<string | null>(null);
   /** How an open playlist is sorted; null is its own order. */
@@ -145,8 +152,10 @@ export const Browser = memo(function Browser({
   const playlistRows = useMemo(() => new Map(playlists.map((p) => [p.id, playlistTracks(p, tracks)])), [playlists, tracks]);
   const playlistCounts = useMemo(() => new Map([...playlistRows].map(([id, rows]) => [id, rows.length])), [playlistRows]);
 
+  const queueRows = useMemo(() => queue.flatMap((id) => byId.get(id) ?? []), [queue, byId]);
+
   const rows = useMemo(() => {
-    if (view === 'queue') return queue.flatMap((id) => byId.get(id) ?? []);
+    if (view === 'queue') return queueRows;
     if (view === 'history') return played.flatMap((id) => byId.get(id) ?? []);
     const listed = openPlaylist ? playlistRows.get(openPlaylist.id) ?? [] : tracks;
     const shown = listed.filter((t) => matches(t, filterOptions));
@@ -163,7 +172,7 @@ export const Browser = memo(function Browser({
     }
     const sort = openPlaylist ? playlistSort : sortOption;
     return sort ? [...shown].sort((a, b) => compareTracks(a, b, sort)) : shown;
-  }, [view, openPlaylist, playlistRows, playlistSort, queue, played, tracks, byId, filterOptions, referenceAnalysis, sortOption]);
+  }, [view, openPlaylist, playlistRows, playlistSort, queueRows, played, tracks, byId, filterOptions, referenceAnalysis, sortOption]);
 
   const sortBy = (field: SortOption['field']) => {
     if (!browsing || referenceAnalysis) return;
@@ -184,6 +193,13 @@ export const Browser = memo(function Browser({
     e.dataTransfer.setData(TRACK_DRAG_TYPE, track.id);
     e.dataTransfer.setData('text/plain', titleOf(track));
     e.dataTransfer.effectAllowed = 'copy';
+  };
+
+  const pinQueue = (pinned: boolean) => {
+    setQueuePinned(pinned);
+    saveQueuePinned(pinned);
+    // Beside itself it would only take the list's place.
+    if (pinned && view === 'queue') setView('collection');
   };
 
   const open = (id: string) => {
@@ -220,7 +236,7 @@ export const Browser = memo(function Browser({
   const viewTitle = openPlaylist ? openPlaylist.name : view === 'collection' ? 'Collection' : view === 'queue' ? 'Queue' : 'History';
 
   return (
-    <div className="browser">
+    <div className={`browser ${queuePinned ? 'queue-pinned' : ''}`}>
       <aside className="browser-side">
         <input
           type="search"
@@ -238,11 +254,21 @@ export const Browser = memo(function Browser({
             <span>Collection</span>
             <span className="tree-count">{tracks.length}</span>
           </button>
-          <button className={`tree-item ${view === 'queue' ? 'active' : ''}`} onClick={() => setView('queue')}>
-            <span className="tree-icon">≡</span>
-            <span>Queue</span>
-            <span className="tree-count">{queue.length}</span>
-          </button>
+          <div className="tree-queue">
+            <button className={`tree-item ${view === 'queue' ? 'active' : ''}`} onClick={() => setView('queue')}>
+              <span className="tree-icon">≡</span>
+              <span>Queue</span>
+              <span className="tree-count">{queue.length}</span>
+            </button>
+            <button
+              className={`queue-pin ${queuePinned ? 'on' : ''}`}
+              aria-pressed={queuePinned}
+              aria-label="Pin the queue"
+              onClick={() => pinQueue(!queuePinned)}
+              title={queuePinned ? 'Unpin the queue' : 'Pin the queue to the right of the track list'}>
+              <PinIcon />
+            </button>
+          </div>
           <button className={`tree-item ${view === 'history' ? 'active' : ''}`} onClick={() => setView('history')}>
             <span className="tree-icon">↺</span>
             <span>History</span>
@@ -312,24 +338,7 @@ export const Browser = memo(function Browser({
             </span>
           )}
           {view === 'queue' && (
-            <>
-              <select
-                className="toolbar-select"
-                value={direction}
-                onChange={(e) => onDirectionChange(e.target.value as TempoDirection)}
-                title="Which way the set's tempo travels">
-                <option value="up">Tempo up</option>
-                <option value="down">Tempo down</option>
-                <option value="any">Any tempo</option>
-              </select>
-              <button
-                className="toolbar-btn"
-                onClick={onSmartOrder}
-                disabled={queue.length < 2}
-                title="Order the queue for smooth tempo steps and compatible keys">
-                Smart order
-              </button>
-            </>
+            <QueueOrder direction={direction} length={queue.length} onDirectionChange={onDirectionChange} onSmartOrder={onSmartOrder} />
           )}
         </div>
 
@@ -520,6 +529,20 @@ export const Browser = memo(function Browser({
           )}
         </div>
       </div>
+
+      {queuePinned && (
+        <QueuePanel
+          tracks={queueRows}
+          loaded={loaded}
+          direction={direction}
+          onDirectionChange={onDirectionChange}
+          onSmartOrder={onSmartOrder}
+          onLoad={(track) => onLoad(idleDeck, track)}
+          onPlace={onPlaceInQueue}
+          onRemove={onToggleQueue}
+          onUnpin={() => pinQueue(false)}
+        />
+      )}
     </div>
   );
 });

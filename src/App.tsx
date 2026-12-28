@@ -425,6 +425,7 @@ export function App() {
         onLoad={loadTrack}
         onToggleQueue={toggleQueue}
         onMoveInQueue={actions.moveInQueue}
+        onPlaceInQueue={actions.placeInQueue}
         onSetReference={actions.setReferenceTrack}
         onDirectionChange={actions.setAutomixDirection}
         onSmartOrder={actions.smartOrderQueue}
