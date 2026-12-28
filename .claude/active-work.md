@@ -10,6 +10,14 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — "Fields" is 140, not 70 — DONE `69cef58` (2026-12-28)
+
+A tag may double the tempo estimate, never halve it (`applyTempoHint`); anchors are dropped when the
+claps are twice as sharp on the straight grid (`STEADY_HIT_MARGIN`, beatGrid.ts). Analyzer v11,
+baseline updated. Open: ears on the 8 other doubled tracks (Canto's beat phase undecided); broken-beat
+main sections still get `hasKick: false`; the feature-log page is gone from the site (removed 8 Dec),
+so this change has no entry there. Every file is free.
+
 ## Session 2b05fa23 — beat grid / downbeat / phrase correctness audit — DONE `f652c81` (2026-11-29)
 
 Every library track's grid audited against Traktor's tag grid and madmom; analyser v10 fixes tempo
