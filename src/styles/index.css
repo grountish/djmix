@@ -1122,10 +1122,13 @@ select {
   flex-direction: column;
   gap: 1px;
   flex: 1;
+  min-height: 0;
+  overflow-y: auto;
 }
 
 .tree-item {
   display: flex;
+  flex: none;
   align-items: center;
   gap: 8px;
   padding: 6px 8px;
@@ -1159,7 +1162,143 @@ select {
   color: var(--text-3);
 }
 
+/* Playlists: the lower part of the tree */
+.playlists {
+  flex: none;
+  margin-top: 6px;
+  padding-top: 6px;
+  border-top: 1px solid var(--line);
+}
+
+.playlists-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 2px 4px 8px;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.4px;
+  text-transform: uppercase;
+  color: var(--text-3);
+}
+
+.playlists-new {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border-radius: 3px;
+  background: var(--panel-3);
+  color: var(--text-2);
+  font-size: 13px;
+  line-height: 1;
+}
+
+.playlists-hint {
+  width: 100%;
+  padding: 6px 8px;
+  background: transparent;
+  color: var(--text-3);
+  font-size: 11px;
+  text-align: left;
+}
+
+.playlists-hint:hover {
+  color: var(--text);
+}
+
+.playlist {
+  position: relative;
+  border-radius: 3px;
+}
+
+.playlist .tree-item {
+  width: 100%;
+}
+
+.playlist.active .tree-item {
+  background: var(--panel-3);
+  color: var(--text);
+}
+
+.playlist.drop {
+  outline: 1px solid var(--accent);
+  outline-offset: -1px;
+}
+
+.playlist-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.playlist-auto {
+  flex: none;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--green);
+  color: #111;
+  font-size: 8px;
+  font-weight: 700;
+  letter-spacing: 0.4px;
+}
+
+.playlist-name {
+  width: 100%;
+  height: 26px;
+  font-size: 11px;
+}
+
+/* Rename and delete take the count's place while the row is pointed at. */
+.playlist-btns,
+.playlist-btn.confirm {
+  position: absolute;
+  top: 3px;
+  right: 4px;
+}
+
+.playlist-btns {
+  display: flex;
+  gap: 2px;
+  opacity: 0;
+}
+
+.playlist:hover .playlist-btns,
+.playlist-btns:focus-within {
+  opacity: 1;
+}
+
+.playlist:hover .tree-count,
+.playlist:focus-within .tree-count {
+  visibility: hidden;
+}
+
+.playlist-btn {
+  height: 20px;
+  min-width: 20px;
+  padding: 0 4px;
+  border-radius: 2px;
+  background: var(--panel-2);
+  color: var(--text-2);
+  font-size: 11px;
+}
+
+.playlist-btn:hover {
+  color: var(--text);
+}
+
+.playlist-btn.confirm {
+  background: #c0392b;
+  color: #fff;
+  font-size: 10px;
+}
+
 .browser-import {
+  flex: none;
+  padding: 0 8px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
   height: 26px;
   border: 1px dashed var(--line-2);
   background: transparent;
@@ -1233,6 +1372,11 @@ select {
   font-size: 10px;
 }
 
+.toolbar-btn.on {
+  background: var(--green);
+  color: #111;
+}
+
 .browser-list {
   flex: 1;
   min-height: 0;
@@ -1278,7 +1422,7 @@ select {
 }
 
 .col-actions {
-  width: 118px;
+  width: 144px;
 }
 
 .track-table thead th {
@@ -1461,6 +1605,23 @@ select {
 
 .row-btn.on {
   color: var(--accent);
+}
+
+/* A menu that looks like the buttons beside it */
+.row-select {
+  appearance: none;
+  width: 22px;
+  border: 0;
+  text-align: center;
+  cursor: pointer;
+}
+
+.row.drop-before td {
+  box-shadow: inset 0 2px 0 var(--accent);
+}
+
+.row.drop-after td {
+  box-shadow: inset 0 -2px 0 var(--accent);
 }
 
 .row-btn-a:hover:not(:disabled) {

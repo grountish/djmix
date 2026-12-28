@@ -143,6 +143,9 @@ export interface ElectronAPI {
   librarySave: (tracks: Track[]) => Promise<boolean>;
   libraryLoad: () => Promise<Track[]>;
   libraryClear: () => Promise<boolean>;
+  /** The saved playlists (`PlaylistState`, unchecked), null when there are none. Missing until the app has restarted. */
+  playlistsLoad?: () => Promise<unknown>;
+  playlistsSave?: (playlists: unknown) => Promise<boolean>;
   /** Writes a diagnostic report (the "bad mix" button) to a folder under userData; its path, or null. */
   reportSave: (report: DiagnosticReport) => Promise<string | null>;
 }

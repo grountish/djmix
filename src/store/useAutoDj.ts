@@ -11,6 +11,7 @@ import { sequencerTrackFromAnalysis, suggestNext } from '@/audio/mix/sequencer';
 import { trackClock } from '@/audio/mix/trackClock';
 import type { DeckState, Track } from '@/types';
 import { heldBpm, type NextMix, useApp } from './AppContext';
+import { type Playlist, playlistTracks } from './playlists';
 
 type DeckId = 'A' | 'B';
 
@@ -42,11 +43,11 @@ function autoDecks(deckA: DeckState, deckB: DeckState, played: string[]): AutoDe
 
 /**
  * Auto DJ: plays the set hands-off. It starts the loaded deck, keeps the next track (the
- * queue's head, else the library's best match) cued on the idle deck, and arms each transition
+ * queue's head, else the best match in `playlist` or the library) cued on the idle deck, and arms each transition
  * shortly before it is due — until then the idle deck is left alone and the status bar counts
  * down to the next mix.
  */
-export function useAutoDj(): void {
+export function useAutoDj(playlist: Playlist | null): void {
   const { state, actions } = useApp();
   const latest = useRef({ state, actions });
   latest.current = { state, actions };
@@ -83,9 +84,11 @@ export function useAutoDj(): void {
     const idleTrack = decks.idle.deck.track;
     if (idleTrack && !decks.used.has(idleTrack.id) && effectiveAnalysis(idleTrack)) return;
 
-    const next = pickNext(decks.current.track, state.tracks, state.queue, decks.used, state.automix.direction, heldBpm(state));
+    const next = pickNext(decks.current.track, state.tracks, playlist, state.queue, decks.used, state.automix.direction, heldBpm(state));
     if (!next) {
-      const status = 'Auto: nothing left to mix in. Add tracks to the queue or library.';
+      const status = playlist
+        ? `Auto: nothing left to mix in from “${playlist.name}”. Add tracks to it or to the queue.`
+        : 'Auto: nothing left to mix in. Add tracks to the queue or library.';
       if (state.automix.status !== status) actions.setAutomixStatus(status);
       return;
     }
@@ -94,7 +97,7 @@ export function useAutoDj(): void {
     actions.loadToDeck(decks.idle.id, next).finally(() => {
       busy.current = false;
     });
-  }, [state.automix, state.deckA, state.deckB, state.queue, state.played, state.tracks, actions]);
+  }, [state.automix, state.deckA, state.deckB, state.queue, state.played, state.tracks, playlist, actions]);
 
   // Preview the next mix (Auto's, at the end of the track; otherwise what Mix now would do) for
   // the inspector, and with Auto on arm it when it is nearly due; until then, count down.
@@ -176,10 +179,11 @@ function samePlan(a: NextMix | null, b: NextMix): boolean {
   return key(a) === key(b);
 }
 
-/** The queue's first playable track, else the library track that mixes best from `current`. */
+/** The queue's first playable track, else the one of the playlist (or library) that mixes best from `current`. */
 function pickNext(
   current: Track,
   tracks: Track[],
+  playlist: Playlist | null,
   queue: string[],
   used: Set<string>,
   direction: 'up' | 'down' | 'any',
@@ -190,10 +194,11 @@ function pickNext(
     const track = byId.get(id);
     if (track && !used.has(id) && effectiveAnalysis(track)) return track;
   }
+  const pool = playlist ? playlistTracks(playlist, tracks) : tracks;
 
   const currentAnalysis = effectiveAnalysis(current);
   if (!currentAnalysis) return null;
-  const candidates = tracks.filter((t) => !used.has(t.id) && effectiveAnalysis(t));
+  const candidates = pool.filter((t) => !used.has(t.id) && effectiveAnalysis(t));
   if (candidates.length === 0) return null;
   const [best] = suggestNext(
     sequencerTrackFromAnalysis(current.id, currentAnalysis),

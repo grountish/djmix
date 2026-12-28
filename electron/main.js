@@ -228,6 +228,31 @@ ipcMain.handle('library:clear', async () => {
   }
 });
 
+// Playlists, beside the library they point into
+const playlistsPath = () => path.join(app.getPath('userData'), 'playlists.json');
+
+ipcMain.handle('playlists:load', async () => {
+  try {
+    return JSON.parse(fs.readFileSync(playlistsPath(), 'utf-8'));
+  } catch (error) {
+    if (error.code !== 'ENOENT') console.error('Playlists load error:', error);
+    return null;
+  }
+});
+
+ipcMain.handle('playlists:save', async (event, playlists) => {
+  try {
+    // Written whole before it replaces the old file, so a crash can't leave half of one.
+    const draft = `${playlistsPath()}.tmp`;
+    fs.writeFileSync(draft, JSON.stringify(playlists, null, 2));
+    fs.renameSync(draft, playlistsPath());
+    return true;
+  } catch (error) {
+    console.error('Playlists save error:', error);
+    return false;
+  }
+});
+
 // Diagnostic reports (the "bad mix" button): a folder of files under userData/reports.
 ipcMain.handle('report:save', async (event, report) => {
   try {

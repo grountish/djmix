@@ -3,11 +3,18 @@ import type { FilterOptions, SortOption, Track } from '@/types';
 import { effectiveAnalysis } from '@/audio/analysis/overrides';
 import { harmonicScore } from '@/audio/mix/harmonic';
 import type { TempoDirection } from '@/audio/mix/sequencer';
+import { trackKey } from '@/store/library';
+import { type Playlist, playlistTracks } from '@/store/playlists';
+import type { PlaylistActions } from '@/store/usePlaylists';
 import { TRACK_DRAG_TYPE, formatTime } from './Deck';
 import { KeyBadge } from './KeyBadge';
+import { PlaylistTree } from './PlaylistTree';
 
 type DeckId = 'A' | 'B';
-type View = 'collection' | 'queue' | 'history';
+type View = 'collection' | 'queue' | 'history' | 'playlist';
+
+/** The entry of a row's playlist menu that makes a new one. */
+const NEW_PLAYLIST = 'new';
 
 interface BrowserProps {
   tracks: Track[];
@@ -20,8 +27,13 @@ interface BrowserProps {
   referenceTrackId: string | null;
   direction: TempoDirection;
   autoEnabled: boolean;
+  playlists: Playlist[];
+  /** The playlist Auto picks from; null for the whole collection. */
+  autoPlaylistId: string | null;
+  playlistActions: PlaylistActions;
   canImport: boolean;
-  onImport: () => void;
+  /** Imports files into the collection, and into this playlist when one is open. */
+  onImport: (playlistId: string | null) => void;
   onSortChange: (sort: SortOption) => void;
   onFilterChange: (filter: FilterOptions) => void;
   onLoad: (deck: DeckId, track: Track) => void;
@@ -83,8 +95,8 @@ function matches(track: Track, filter: FilterOptions): boolean {
 }
 
 /**
- * Track browser: a tree of views on the left (collection, the automix queue, what has played)
- * and a sortable track list on the right. Rows load with a double-click or a drag onto a
+ * Track browser: a tree of views on the left (collection, the automix queue, what has played, the
+ * playlists) and a sortable track list on the right. Rows load with a double-click or a drag onto a
  * deck; the hover buttons load, queue and set the reference track.
  */
 export const Browser = memo(function Browser({
@@ -98,6 +110,9 @@ export const Browser = memo(function Browser({
   referenceTrackId,
   direction,
   autoEnabled,
+  playlists,
+  autoPlaylistId,
+  playlistActions,
   canImport,
   onImport,
   onSortChange,
@@ -109,17 +124,32 @@ export const Browser = memo(function Browser({
   onDirectionChange,
   onSmartOrder,
 }: BrowserProps) {
-  const [view, setView] = useState<View>('collection');
+  const [openView, setView] = useState<View>('collection');
+  const [openPlaylistId, setOpenPlaylistId] = useState<string | null>(null);
+  const [renamingId, setRenamingId] = useState<string | null>(null);
+  /** How an open playlist is sorted; null is its own order. */
+  const [playlistSort, setPlaylistSort] = useState<SortOption | null>(null);
+  /** Where a dragged row would land in the open playlist. */
+  const [dropAt, setDropAt] = useState<number | null>(null);
+  const openPlaylist = openView === 'playlist' ? playlists.find((p) => p.id === openPlaylistId) ?? null : null;
+  // A deleted playlist leaves the collection open.
+  const view: View = openView === 'playlist' && !openPlaylist ? 'collection' : openView;
+  /** The views that can be searched, sorted and ranked against a track. */
+  const browsing = view === 'collection' || view === 'playlist';
   const byId = useMemo(() => new Map(tracks.map((t) => [t.id, t])), [tracks]);
   const queued = useMemo(() => new Set(queue), [queue]);
   const playedSet = useMemo(() => new Set(played), [played]);
   const reference = referenceTrackId ? byId.get(referenceTrackId) ?? null : null;
   const referenceAnalysis = reference ? effectiveAnalysis(reference) : null;
 
+  const playlistRows = useMemo(() => new Map(playlists.map((p) => [p.id, playlistTracks(p, tracks)])), [playlists, tracks]);
+  const playlistCounts = useMemo(() => new Map([...playlistRows].map(([id, rows]) => [id, rows.length])), [playlistRows]);
+
   const rows = useMemo(() => {
     if (view === 'queue') return queue.flatMap((id) => byId.get(id) ?? []);
     if (view === 'history') return played.flatMap((id) => byId.get(id) ?? []);
-    const shown = tracks.filter((t) => matches(t, filterOptions));
+    const listed = openPlaylist ? playlistRows.get(openPlaylist.id) ?? [] : tracks;
+    const shown = listed.filter((t) => matches(t, filterOptions));
     if (referenceAnalysis) {
       const refBpm = referenceAnalysis.bpm;
       return [...shown].sort((a, b) => {
@@ -131,11 +161,18 @@ export const Browser = memo(function Browser({
         return (kb ? harmonicScore(referenceAnalysis.key, kb) : 0) - (ka ? harmonicScore(referenceAnalysis.key, ka) : 0);
       });
     }
-    return [...shown].sort((a, b) => compareTracks(a, b, sortOption));
-  }, [view, queue, played, tracks, byId, filterOptions, referenceAnalysis, sortOption]);
+    const sort = openPlaylist ? playlistSort : sortOption;
+    return sort ? [...shown].sort((a, b) => compareTracks(a, b, sort)) : shown;
+  }, [view, openPlaylist, playlistRows, playlistSort, queue, played, tracks, byId, filterOptions, referenceAnalysis, sortOption]);
 
   const sortBy = (field: SortOption['field']) => {
-    if (view !== 'collection' || referenceAnalysis) return;
+    if (!browsing || referenceAnalysis) return;
+    if (view === 'playlist') {
+      // Up, down, then back to the playlist's own order.
+      if (playlistSort?.field !== field) setPlaylistSort({ field, direction: 'asc' });
+      else setPlaylistSort(playlistSort.direction === 'asc' ? { field, direction: 'desc' } : null);
+      return;
+    }
     const direction = sortOption.field === field && sortOption.direction === 'asc' ? 'desc' : 'asc';
     onSortChange({ field, direction });
   };
@@ -149,7 +186,38 @@ export const Browser = memo(function Browser({
     e.dataTransfer.effectAllowed = 'copy';
   };
 
-  const viewTitle = view === 'collection' ? 'Collection' : view === 'queue' ? 'Queue' : 'History';
+  const open = (id: string) => {
+    setView('playlist');
+    setOpenPlaylistId(id);
+    setPlaylistSort(null);
+  };
+  /** Makes a playlist and asks for its name. */
+  const create = (trackKeys?: string[]) => {
+    const id = playlistActions.create(trackKeys);
+    setRenamingId(id);
+    return id;
+  };
+
+  // Rows can be dragged into another order while the playlist shows its own, in full.
+  const filtered = !!filterOptions.searchQuery || filterOptions.bpmMin !== undefined || filterOptions.bpmMax !== undefined;
+  const reorderable = !!openPlaylist && !playlistSort && !referenceAnalysis && !filtered;
+  const onRowDragOver = (e: DragEvent<HTMLTableRowElement>, index: number) => {
+    if (!reorderable || !e.dataTransfer.types.includes(TRACK_DRAG_TYPE)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+    const box = e.currentTarget.getBoundingClientRect();
+    const at = e.clientY < box.top + box.height / 2 ? index : index + 1;
+    if (at !== dropAt) setDropAt(at);
+  };
+  const onRowDrop = (e: DragEvent<HTMLTableRowElement>) => {
+    const track = byId.get(e.dataTransfer.getData(TRACK_DRAG_TYPE));
+    setDropAt(null);
+    if (!reorderable || !track || dropAt === null) return;
+    e.preventDefault();
+    playlistActions.moveTrack(openPlaylist.id, trackKey(track), rows[dropAt] ? trackKey(rows[dropAt]) : null);
+  };
+
+  const viewTitle = openPlaylist ? openPlaylist.name : view === 'collection' ? 'Collection' : view === 'queue' ? 'Queue' : 'History';
 
   return (
     <div className="browser">
@@ -160,7 +228,7 @@ export const Browser = memo(function Browser({
           placeholder="Search"
           value={filterOptions.searchQuery || ''}
           onChange={(e) => {
-            setView('collection');
+            if (!browsing) setView('collection');
             onFilterChange({ ...filterOptions, searchQuery: e.target.value });
           }}
         />
@@ -180,13 +248,29 @@ export const Browser = memo(function Browser({
             <span>History</span>
             <span className="tree-count">{played.length}</span>
           </button>
+          <PlaylistTree
+            playlists={playlists}
+            counts={playlistCounts}
+            openId={openPlaylist?.id ?? null}
+            autoId={autoPlaylistId}
+            renamingId={renamingId}
+            onOpen={open}
+            onCreate={() => open(create())}
+            onStartRename={setRenamingId}
+            onRename={playlistActions.rename}
+            onDelete={playlistActions.remove}
+            onDropTrack={(id, trackId) => {
+              const track = byId.get(trackId);
+              if (track) playlistActions.addTracks(id, [trackKey(track)]);
+            }}
+          />
         </nav>
         <button
           className="browser-import"
-          onClick={onImport}
+          onClick={() => onImport(openPlaylist?.id ?? null)}
           disabled={!canImport}
-          title={canImport ? undefined : 'The library is still loading'}>
-          {canImport ? '+ Import tracks' : 'Loading library…'}
+          title={!canImport ? 'The library is still loading' : openPlaylist ? `Import files into “${openPlaylist.name}”` : undefined}>
+          {!canImport ? 'Loading library…' : openPlaylist ? `+ Import into ${openPlaylist.name}` : '+ Import tracks'}
         </button>
       </aside>
 
@@ -194,13 +278,22 @@ export const Browser = memo(function Browser({
         <div className="browser-toolbar">
           <span className="toolbar-title">{viewTitle}</span>
           <span className="toolbar-count">{rows.length}</span>
-          {view === 'collection' && reference && (
+          {openPlaylist && (
+            <button
+              className={`toolbar-btn ${autoPlaylistId === openPlaylist.id ? 'on' : ''}`}
+              aria-pressed={autoPlaylistId === openPlaylist.id}
+              onClick={() => playlistActions.setAuto(autoPlaylistId === openPlaylist.id ? null : openPlaylist.id)}
+              title="Auto picks its next tracks from this playlist only; the queue still goes first">
+              {autoPlaylistId === openPlaylist.id ? 'Auto plays only this ✓' : 'Auto plays only this'}
+            </button>
+          )}
+          {browsing && reference && (
             <button className="toolbar-chip" onClick={() => onSetReference(null)} title="Stop sorting by compatibility">
               ★ Sorted for {titleOf(reference)} ×
             </button>
           )}
           <span className="toolbar-spacer" />
-          {view === 'collection' && (
+          {browsing && (
             <span className="bpm-range" title="Show only tracks in this BPM range">
               <input
                 type="number"
@@ -245,8 +338,12 @@ export const Browser = memo(function Browser({
             <div className="browser-empty">
               {view === 'collection' && tracks.length === 0 && 'No tracks yet. Import some audio files to get started.'}
               {view === 'collection' && tracks.length > 0 && 'Nothing matches.'}
+              {openPlaylist &&
+                (playlistCounts.get(openPlaylist.id)
+                  ? 'Nothing matches.'
+                  : `“${openPlaylist.name}” is empty. Import tracks into it, or add them from the collection: drag them onto its name, or use ♪ on a row.`)}
               {view === 'queue' &&
-                `Queue is empty. Add tracks with + in the collection.${autoEnabled ? ' Auto picks the best match from the collection when the queue is empty.' : ''}`}
+                `Queue is empty. Add tracks with + in the collection.${autoEnabled ? ' Auto picks the best match when the queue is empty.' : ''}`}
               {view === 'history' && 'Nothing has played yet.'}
             </div>
           ) : (
@@ -264,17 +361,23 @@ export const Browser = memo(function Browser({
               <thead>
                 <tr>
                   <th />
-                  <th className="cell-num">#</th>
+                  <th
+                    className={`cell-num ${playlistSort && openPlaylist ? 'sortable' : ''}`}
+                    onClick={() => setPlaylistSort(null)}
+                    title={openPlaylist ? 'The playlist’s own order; drag rows to change it' : undefined}>
+                    #
+                  </th>
                   {COLUMNS.map(({ field, label, className }) => {
-                    const sortable = view === 'collection' && !referenceAnalysis;
-                    const sorted = sortable && sortOption.field === field;
+                    const sortable = browsing && !referenceAnalysis;
+                    const sort = openPlaylist ? playlistSort : sortOption;
+                    const sorted = sortable && sort?.field === field;
                     return (
                       <th
                         key={field}
                         className={`${className} ${sortable ? 'sortable' : ''} ${sorted ? 'sorted' : ''}`}
                         onClick={() => sortBy(field)}>
                         {label}
-                        {sorted && <span className="sort-arrow">{sortOption.direction === 'asc' ? '▲' : '▼'}</span>}
+                        {sorted && <span className="sort-arrow">{sort?.direction === 'asc' ? '▲' : '▼'}</span>}
                       </th>
                     );
                   })}
@@ -296,6 +399,8 @@ export const Browser = memo(function Browser({
                     queued.has(track.id) ? 'queued' : '',
                     playedSet.has(track.id) && view !== 'history' ? 'played' : '',
                     isReference ? 'reference' : '',
+                    reorderable && dropAt === index ? 'drop-before' : '',
+                    reorderable && dropAt === rows.length && index === rows.length - 1 ? 'drop-after' : '',
                   ].join(' ');
                   return (
                     <tr
@@ -303,6 +408,9 @@ export const Browser = memo(function Browser({
                       className={classes}
                       draggable
                       onDragStart={(e) => onDragStart(e, track)}
+                      onDragEnd={() => setDropAt(null)}
+                      onDragOver={(e) => onRowDragOver(e, index)}
+                      onDrop={onRowDrop}
                       onDoubleClick={() => onLoad(idleDeck, track)}>
                       <td className="cell-art">
                         {track.artwork ? <img src={track.artwork} alt="" className="row-art" /> : <span className="row-art row-art-empty" />}
@@ -370,6 +478,37 @@ export const Browser = memo(function Browser({
                               title="Sort the collection by compatibility with this track">
                               {isReference ? '★' : '☆'}
                             </button>
+                            {openPlaylist ? (
+                              <button
+                                className="row-btn"
+                                onClick={() => playlistActions.removeTrack(openPlaylist.id, trackKey(track))}
+                                title={`Remove from “${openPlaylist.name}”; it stays in the collection`}>
+                                ×
+                              </button>
+                            ) : (
+                              <select
+                                className="row-btn row-select"
+                                value=""
+                                aria-label="Add to a playlist"
+                                title="Add to a playlist"
+                                onChange={(e) => {
+                                  if (e.target.value === NEW_PLAYLIST) create([trackKey(track)]);
+                                  else playlistActions.addTracks(e.target.value, [trackKey(track)]);
+                                }}>
+                                <option value="" hidden>
+                                  ♪
+                                </option>
+                                {playlists.map((p) => {
+                                  const has = p.tracks.includes(trackKey(track));
+                                  return (
+                                    <option key={p.id} value={p.id} disabled={has}>
+                                      {has ? `✓ ${p.name}` : p.name}
+                                    </option>
+                                  );
+                                })}
+                                <option value={NEW_PLAYLIST}>New playlist…</option>
+                              </select>
+                            )}
                           </>
                         )}
                       </td>

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, type TrackPatch } from '@/store/AppContext';
-import { dedupeTracks } from '@/store/library';
+import { dedupeTracks, trackKey } from '@/store/library';
+import { usePlaylists } from '@/store/usePlaylists';
 import { Browser, Deck, Mixer, Settings } from '@/components';
 import { BadMixButton } from '@/components/BadMixButton';
 import { NextMix } from '@/components/NextMix';
@@ -40,7 +41,8 @@ function withTaggedKey(analysis: TrackAnalysis, track: Track): TrackAnalysis {
 
 export function App() {
   const { state, actions } = useApp();
-  useAutoDj();
+  const { playlists, autoId: autoPlaylistId, actions: playlistActions } = usePlaylists();
+  useAutoDj(playlists.find((p) => p.id === autoPlaylistId) ?? null);
 
   // Returns a patch rather than the track: by the time the analysis is done, the copy it started
   // from may be stale (a waveform attached, a correction made).
@@ -77,16 +79,21 @@ export function App() {
   const [isLibraryReady, setIsLibraryReady] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
 
-  const handleImport = useCallback(async () => {
+  /** Imports the files the user picks; into a playlist too, when given one, whether or not the library had them. */
+  const handleImport = useCallback(async (playlistId: string | null) => {
     if (!isLibraryReady) return;
+    const list = (file: Pick<Track, 'filePath' | 'fileName'>) => {
+      if (playlistId) playlistActions.addTracks(playlistId, [trackKey(file)]);
+    };
     try {
       if (isElectronEnvironment()) {
         const filePaths = await importFiles();
         if (filePaths.length === 0) return;
         const existingPaths = new Set(state.tracks.map((t) => t.filePath));
-        for (const filePath of filePaths.filter((p) => !existingPaths.has(p))) {
+        for (const filePath of filePaths) {
           try {
-            actions.addTracks([await createTrackFromFile(filePath)]);
+            if (!existingPaths.has(filePath)) actions.addTracks([await createTrackFromFile(filePath)]);
+            list({ filePath, fileName: filePath });
           } catch (error) {
             console.error(`Failed to import ${filePath}:`, error);
           }
@@ -95,9 +102,10 @@ export function App() {
         const files = await importFilesFromBrowser();
         if (files.length === 0) return;
         const existingNames = new Set(state.tracks.map((t) => t.fileName));
-        for (const file of files.filter((f) => !existingNames.has(f.name))) {
+        for (const file of files) {
           try {
-            actions.addTracks([await createTrackFromBrowserFile(file)]);
+            if (!existingNames.has(file.name)) actions.addTracks([await createTrackFromBrowserFile(file)]);
+            list({ filePath: file.name, fileName: file.name });
           } catch (error) {
             console.error(`Failed to import ${file.name}:`, error);
           }
@@ -106,7 +114,7 @@ export function App() {
     } catch (error) {
       console.error('Import failed:', error);
     }
-  }, [state.tracks, actions, isLibraryReady]);
+  }, [state.tracks, actions, playlistActions, isLibraryReady]);
 
   // Analyse pending tracks one at a time: each analysis holds a decoded track in memory.
   const analysisQueueRef = useRef<Promise<void>>(Promise.resolve());
@@ -407,6 +415,9 @@ export function App() {
         referenceTrackId={state.referenceTrackId}
         direction={state.automix.direction}
         autoEnabled={state.automix.enabled}
+        playlists={playlists}
+        autoPlaylistId={autoPlaylistId}
+        playlistActions={playlistActions}
         canImport={isLibraryReady}
         onImport={handleImport}
         onSortChange={actions.setSort}

@@ -13,5 +13,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   librarySave: (tracks) => ipcRenderer.invoke('library:save', tracks),
   libraryLoad: () => ipcRenderer.invoke('library:load'),
   libraryClear: () => ipcRenderer.invoke('library:clear'),
+  playlistsLoad: () => ipcRenderer.invoke('playlists:load'),
+  playlistsSave: (playlists) => ipcRenderer.invoke('playlists:save', playlists),
   reportSave: (report) => ipcRenderer.invoke('report:save', report),
 });
