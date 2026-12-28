@@ -10,6 +10,15 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — queue pinned beside the list — DONE `4a053d5` (2026-12-29)
+
+The pin on the sidebar's Queue row opens `QueuePanel.tsx` right of the list (`store/queue.ts`; new action
+`placeInQueue` adds or moves a track; the choice is kept in localStorage). `QueueOrder.tsx` holds the tempo
+direction and Smart order for both the queue view and the panel. Every file is free.
+
+For whoever is on the uncommitted "prepared Auto" work: in Browser.tsx the row list's dependencies now say
+`queueRows` where they said `queue`; nothing else of yours changed.
+
 ## Session e197f950 — playlists — DONE `25e2ed2` (2026-12-29)
 
 Playlists in the browser's sidebar (`PlaylistTree.tsx`, `store/playlists.ts`, `usePlaylists.ts`): import into the open
