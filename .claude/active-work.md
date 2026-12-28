@@ -10,6 +10,12 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — Mix now always blends, held set tempo, broken-beat kicks — IN PROGRESS (2026-12-28)
+
+Files: `src/audio/mix/{mixPoints,planner,runner,tempoPlan,templates,sequencer}.ts`, `automixController.ts`,
+`analysis/structure.ts`, `store/{AppContext,useAutoDj,mixerPrefs}`, `App.tsx`, `index.css` + tests. Built in a
+scratch copy and applied in one go, so the running app reloads once.
+
 ## Session e197f950 — "Fields" is 140, not 70 — DONE `69cef58` (2026-12-28)
 
 A tag may double the tempo estimate, never halve it (`applyTempoHint`); anchors are dropped when the
