@@ -71,6 +71,12 @@ test('Mix now four seconds before the end, at a held tempo: blends, never jumps'
   expect(pressed.overlapBars).toBeGreaterThanOrEqual(8);
   expect(pressed.loop).not.toBeNull();
 
+  // The top bar: only the time to the next track, then its name; the plan on hover.
+  const bar = page.locator('.nextmix-text');
+  await expect(bar).toHaveText(/^Next track in \d+:\d\d$/);
+  await expect(bar).toHaveAttribute('title', /bass swap/);
+  await expect(bar).toHaveText('Mixing → late-b.wav', { timeout: 15_000 });
+
   await expect
     .poll(() => page.evaluate(() => window.__djmix!.getState().automix.isTransitioning), { timeout: 90_000, intervals: [1000] })
     .toBe(false);

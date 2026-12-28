@@ -1,9 +1,10 @@
 import type { NextMix as NextMixPlan } from '@/store/AppContext';
 import { describePlan } from '@/audio/automixController';
+import { shortStatus } from './nextMixText';
 
 interface NextMixProps {
   next: NextMixPlan | null;
-  /** Auto's own status line (countdown, mixing, errors); shown when present. */
+  /** Auto's own status line (countdown, mixing, errors); shown in short, in full on hover. */
   status: string | null;
   autoEnabled: boolean;
   incomingName: string | null;
@@ -19,21 +20,18 @@ interface NextMixProps {
 const NUDGE_BARS = 8;
 
 /**
- * Top-bar line about the next mix: what it does and when, with the entry movable a phrase at a
- * time and the cued track skippable. With Auto off it reads what Mix now would do.
+ * Top-bar line about the next mix: how long until the next track comes in, with the entry movable
+ * a phrase at a time and the cued track skippable. With Auto off it names the track Mix now would
+ * bring in. Hovering shows the whole plan.
  */
 export function NextMix({ next, status, autoEnabled, incomingName, moved, onEarlier, onLater, onReset, onSkip }: NextMixProps) {
-  const text =
-    status ??
-    (next && !next.live
-      ? `Mix now → ${incomingName ?? '…'} · ${describePlan(next.plan)}`
-      : autoEnabled
-        ? 'Auto: waiting for a playing deck'
-        : '');
+  const preview = !status && next && !next.live ? `Mix now → ${incomingName ?? '…'}` : null;
+  const text = status ? shortStatus(status, incomingName) : (preview ?? (autoEnabled ? 'Auto: waiting for a playing deck' : ''));
+  const details = status ?? (preview && next ? `${preview} · ${describePlan(next.plan)}` : text);
   const editable = !!next && !next.live;
   return (
     <div className={`nextmix ${autoEnabled ? 'auto-on' : ''}`}>
-      <span className="nextmix-text" title={text}>
+      <span className="nextmix-text" title={details}>
         {text}
       </span>
       {editable && (
