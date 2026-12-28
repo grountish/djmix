@@ -10,6 +10,15 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — playlists — DONE `25e2ed2` (2026-12-29)
+
+Playlists in the browser's sidebar (`PlaylistTree.tsx`, `store/playlists.ts`, `usePlaylists.ts`): import into the open
+one, drag to add and reorder, "Auto plays only this" (`useAutoDj(playlist)`). Tracks are held by file (`trackKey`), saved
+in userData/playlists.json (after an app restart; localStorage until then). Every file is free.
+
+For whoever is on the uncommitted "prepared Auto" work: three of your lines now take playlists into account —
+the row list's dependencies and `const fit = browsing && …` (Browser.tsx), `preparedNext(current, pool, …)` (useAutoDj.ts).
+
 ## Session e197f950 — Mix now always blends, held set tempo, broken-beat kicks — DONE `bdb8217` (2026-12-28)
 
 Mix now starts on the next 8-bar line and jumps the outgoing deck back near its end (`replayCandidates`);
