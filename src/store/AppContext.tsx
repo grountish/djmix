@@ -14,7 +14,7 @@ import type {
 } from '@/types';
 import { effectiveAnalysis } from '@/audio/analysis/overrides';
 import { mergeTracks } from './library';
-import { loadMixerPrefs, type MixerPrefs, saveMixerPrefs } from './mixerPrefs';
+import { clampHoldBpm, loadMixerPrefs, type MixerPrefs, saveMixerPrefs, type TempoHold } from './mixerPrefs';
 import {
   getDeckLoop,
   loadAudioBufferToDeck,
@@ -47,6 +47,8 @@ import {
 import { cancelTransition, describePlan, formatCountdown, startAutomixTransition } from '@/audio/automixController';
 import { orderSet, sequencerTrackFromAnalysis, type TempoDirection } from '@/audio/mix/sequencer';
 import type { MixStyle, MixTiming } from '@/audio/mix/mixPoints';
+import { holdRate } from '@/audio/mix/tempoPlan';
+import { crossfaderGainsFor } from '@/audio/engine/crossfaderCurve';
 import type { TransitionPlan } from '@/audio/mix/planner';
 import { eqDbToGain } from '@/audio/mix/templates';
 import { eqGainToKnob } from '@/audio/engine/curves';
@@ -83,6 +85,8 @@ export interface AppState {
   crossfaderCurve: CrossfaderSettings;
   /** What SYNC lines up. */
   syncMode: SyncMode;
+  /** The tempo every track is played at while held (see TempoHold). */
+  hold: TempoHold;
   masterVolume: number;
   referenceTrackId: string | null;
   /** Track ids automix plays next, in order. */
@@ -116,6 +120,7 @@ type Action =
   | { type: 'SET_DECK_TRACK'; deck: 'A' | 'B'; track: Track | null }
   | { type: 'SET_DECK_LOADING'; deck: 'A' | 'B'; track: Track | null }
   | { type: 'SET_DECK_PLAYING'; deck: 'A' | 'B'; isPlaying: boolean }
+  | { type: 'SET_DECK_ENDED'; deck: 'A' | 'B' }
   | { type: 'SET_DECK_TIME'; deck: 'A' | 'B'; currentTime: number }
   | { type: 'SET_DECK_PLAYBACK_RATE'; deck: 'A' | 'B'; rate: number }
   | { type: 'SET_DECK_TARGET_BPM'; deck: 'A' | 'B'; targetBpm: number | null }
@@ -130,6 +135,7 @@ type Action =
   | { type: 'SET_CROSSFADER'; value: number }
   | { type: 'SET_CROSSFADER_CURVE'; settings: CrossfaderSettings }
   | { type: 'SET_SYNC_MODE'; mode: SyncMode }
+  | { type: 'SET_HOLD'; hold: TempoHold }
   | { type: 'SET_MASTER_VOLUME'; volume: number }
   | { type: 'SET_REFERENCE_TRACK'; trackId: string | null }
   | { type: 'SET_AUTOMIX_ENABLED'; enabled: boolean }
@@ -174,6 +180,7 @@ const initialState: AppState = {
   crossfader: 0,
   crossfaderCurve: mixerPrefs.crossfader,
   syncMode: mixerPrefs.syncMode,
+  hold: mixerPrefs.hold,
   masterVolume: 1,
   referenceTrackId: null,
   queue: [],
@@ -271,6 +278,7 @@ function reducer(state: AppState, action: Action): AppState {
             currentTime: 0,
             duration: action.track?.duration || 0,
             isPlaying: false,
+            ended: false,
           },
         },
       };
@@ -282,7 +290,18 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         [deckKey]: {
           ...state[deckKey],
-          playback: { ...state[deckKey].playback, isPlaying: action.isPlaying },
+          playback: { ...state[deckKey].playback, isPlaying: action.isPlaying, ended: false },
+        },
+      };
+    }
+
+    case 'SET_DECK_ENDED': {
+      const deckKey = action.deck === 'A' ? 'deckA' : 'deckB';
+      return {
+        ...state,
+        [deckKey]: {
+          ...state[deckKey],
+          playback: { ...state[deckKey].playback, isPlaying: false, ended: true },
         },
       };
     }
@@ -293,7 +312,7 @@ function reducer(state: AppState, action: Action): AppState {
         ...state,
         [deckKey]: {
           ...state[deckKey],
-          playback: { ...state[deckKey].playback, currentTime: action.currentTime },
+          playback: { ...state[deckKey].playback, currentTime: action.currentTime, ended: false },
         },
       };
     }
@@ -384,6 +403,9 @@ function reducer(state: AppState, action: Action): AppState {
     case 'SET_SYNC_MODE':
       return { ...state, syncMode: action.mode };
 
+    case 'SET_HOLD':
+      return { ...state, hold: action.hold };
+
     case 'SET_MASTER_VOLUME':
       return { ...state, masterVolume: action.volume };
 
@@ -473,6 +495,11 @@ interface AppContextValue {
      */
     syncToTarget: (deck: 'A' | 'B') => void;
     setSyncMode: (mode: SyncMode) => void;
+    /**
+     * Holds every track at one tempo, or lets each play at its own again. The playing deck
+     * glides there; a deck whose tempo is moved by hand is left alone until its next track.
+     */
+    setTempoHold: (hold: Partial<TempoHold>) => void;
     /** Loops `beats` beats from the beat nearest the playhead. */
     setDeckLoop: (deck: 'A' | 'B', beats: number) => void;
     loopIn: (deck: 'A' | 'B') => void;
@@ -486,7 +513,7 @@ interface AppContextValue {
     setDeckTrim: (deck: 'A' | 'B', trimDb: number) => void;
     setAutomixEnabled: (enabled: boolean) => void;
     setAutomixStatus: (status: string | null) => void;
-    /** 'now': at the next 16/32-bar entry (Mix now). 'end': where the playing track runs out (Auto). */
+    /** 'now': at the next phrase line (Mix now). 'end': where the playing track runs out (Auto). */
     triggerAutomix: (timing?: MixTiming) => void;
     /** Hands control back to the user (see releaseAutomix). */
     releaseAutomix: (reason: string) => void;
@@ -515,6 +542,18 @@ const AppContext = createContext<AppContextValue | null>(null);
 const LIVE_CONTROL_STEP = 0.002;
 const LIVE_RATE_STEP = 1e-4;
 
+/** A playing deck glides to a held tempo at 1% per second, in steps too small to hear. */
+const GLIDE_INTERVAL_MS = 250;
+const GLIDE_STEP = 0.0025;
+
+/** Decks this close in level count as equally loud when Mix now picks which one to mix out of. */
+const SAME_LEVEL = 0.05;
+
+/** The tempo the set is held at; null while every track plays at its own. */
+export function heldBpm(state: Pick<AppState, 'hold'>): number | null {
+  return state.hold.on ? state.hold.bpm : null;
+}
+
 export function AppProvider({ children }: { children: React.ReactNode }) {
   const [state, dispatch] = useReducer(reducer, initialState);
   const stateRef = useRef(state);
@@ -524,8 +563,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   /** Saves the mixer preferences with `patch` applied to the ones in the store. */
   const savePrefs = useCallback((patch: Partial<MixerPrefs>) => {
-    const { crossfaderCurve, syncMode, automix } = stateRef.current;
-    saveMixerPrefs({ crossfader: crossfaderCurve, syncMode, mixStyle: automix.style, ...patch });
+    const { crossfaderCurve, syncMode, automix, hold } = stateRef.current;
+    saveMixerPrefs({ crossfader: crossfaderCurve, syncMode, mixStyle: automix.style, hold, ...patch });
   }, []);
 
   /**
@@ -593,6 +632,68 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     },
     [releaseAutomix, wireLoop],
   );
+
+  /** Decks playing at the held tempo, and decks whose tempo the user has moved by hand since. */
+  const heldDecks = useRef(new Set<'A' | 'B'>());
+  const handPitched = useRef(new Set<'A' | 'B'>());
+  const glides = useRef<Partial<Record<'A' | 'B', ReturnType<typeof setInterval>>>>({});
+  const stopGlide = useCallback((deck: 'A' | 'B') => {
+    clearInterval(glides.current[deck]);
+    delete glides.current[deck];
+  }, []);
+
+  /** Brings a deck to `rate`: at once when it is stopped, gently when it is heard. */
+  const glideTo = useCallback((deck: 'A' | 'B', rate: number) => {
+    stopGlide(deck);
+    const set = (value: number) => {
+      setDeckPlaybackRate(deck, value);
+      dispatch({ type: 'SET_DECK_PLAYBACK_RATE', deck, rate: value });
+    };
+    const current = () => (deck === 'A' ? stateRef.current.deckA : stateRef.current.deckB).playback.playbackRate;
+    if (Math.abs(current() - rate) < 1e-6) return;
+    if (!isDeckEnginePlaying(deck)) return set(rate);
+    glides.current[deck] = setInterval(() => {
+      const from = current();
+      const step = Math.log(rate / from);
+      const done = Math.abs(step) <= GLIDE_STEP || !isDeckEnginePlaying(deck);
+      if (done) stopGlide(deck);
+      set(done ? rate : from * Math.exp(Math.sign(step) * GLIDE_STEP));
+    }, GLIDE_INTERVAL_MS);
+  }, [stopGlide]);
+
+  // The held tempo reaches the decks: on switching it on or changing it, when a track lands on a
+  // deck (or its analysis arrives), and after a mix. Switched off, held decks go back to their
+  // own tempo. A running mix sets the tempo itself.
+  const deckBpm = (deck: DeckState) => (deck.track && effectiveAnalysis(deck.track)?.bpm) || null;
+  const [bpmA, bpmB] = [deckBpm(state.deckA), deckBpm(state.deckB)];
+  const { isTransitioning } = state.automix;
+  const { on: holdOn, bpm: holdBpm } = state.hold;
+  useEffect(() => {
+    if (isTransitioning) return;
+    for (const [deck, bpm] of [['A', bpmA], ['B', bpmB]] as const) {
+      if (!bpm || handPitched.current.has(deck)) continue;
+      const rate = holdOn ? holdRate(bpm, holdBpm) : null;
+      if (rate !== null) {
+        if (!heldDecks.current.has(deck)) {
+          // Key lock, so a held track keeps its key.
+          heldDecks.current.add(deck);
+          setDeckPlaybackMode(deck, 'stretch');
+          dispatch({ type: 'SET_DECK_MODE', deck, mode: 'stretch' });
+        }
+        glideTo(deck, rate);
+      } else if (heldDecks.current.delete(deck)) {
+        glideTo(deck, 1);
+      }
+    }
+  }, [holdOn, holdBpm, bpmA, bpmB, state.deckA.track, state.deckB.track, isTransitioning, glideTo]);
+  useEffect(() => () => (['A', 'B'] as const).forEach(stopGlide), [stopGlide]);
+
+  /** The user moved a deck's tempo: the held one lets go of it. */
+  const pitchedByHand = useCallback((deck: 'A' | 'B') => {
+    stopGlide(deck);
+    heldDecks.current.delete(deck);
+    handPitched.current.add(deck);
+  }, [stopGlide]);
 
   /** The decks' playing tempo for the beat-synced effects, and the deck's trim. */
   const deckTempo = (deck: DeckState): number | undefined => {
@@ -675,7 +776,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (loadCounter.current[deck] !== loadId) return;
         const loaded: Track = waveform ? { ...track, ...waveform } : track;
 
-        // Reset playback rate to 1 when loading a new track
+        // A new track starts at its own tempo (a held one is applied as it lands, see above).
+        stopGlide(deck);
+        heldDecks.current.delete(deck);
+        handPitched.current.delete(deck);
         setDeckPlaybackRate(deck, 1);
         const deckState = deck === 'A' ? stateRef.current.deckA : stateRef.current.deckB;
         setDeckAutoGain(deck, track.analysis?.loudness.integratedLufs, deckState.trimDb);
@@ -690,10 +794,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         });
 
         setDeckEndedCallback(deck, () => {
-          dispatch({ type: 'SET_DECK_PLAYING', deck, isPlaying: false });
+          dispatch({ type: 'SET_DECK_ENDED', deck });
         });
       },
-      [releaseAutomix, wireLoop],
+      [releaseAutomix, wireLoop, stopGlide],
     ),
 
     playPauseDeck: useCallback((deck: 'A' | 'B') => {
@@ -772,9 +876,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     setDeckPitch: useCallback((deck: 'A' | 'B', rate: number) => {
       releaseAutomix(`deck ${deck} pitch moved`);
+      pitchedByHand(deck);
       setDeckPlaybackRate(deck, rate);
       dispatch({ type: 'SET_DECK_PLAYBACK_RATE', deck, rate });
-    }, [releaseAutomix]),
+    }, [releaseAutomix, pitchedByHand]),
 
     setCrossfader: useCallback((value: number) => {
       releaseAutomix('crossfader moved');
@@ -791,6 +896,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     setSyncMode: useCallback((mode: SyncMode) => {
       dispatch({ type: 'SET_SYNC_MODE', mode });
       savePrefs({ syncMode: mode });
+    }, [savePrefs]),
+
+    setTempoHold: useCallback((patch: Partial<TempoHold>) => {
+      const { hold } = stateRef.current;
+      const next = { on: patch.on ?? hold.on, bpm: clampHoldBpm(patch.bpm) ?? hold.bpm };
+      handPitched.current.clear();
+      dispatch({ type: 'SET_HOLD', hold: next });
+      savePrefs({ hold: next });
     }, [savePrefs]),
 
     setDeckLoop: useCallback((deck: 'A' | 'B', beats: number) => withLoop(deck, 'looped', (loop) => loop.autoLoop(beats)), [withLoop]),
@@ -847,6 +960,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         const rate = targetBpm / sourceBpm;
 
         releaseAutomix(`deck ${deck} synced`);
+        pitchedByHand(deck);
         const mode = current.syncMode;
         const masterPlaying = !!otherBpm && isDeckEnginePlaying(other);
         if (!masterPlaying || mode === 'tempo') {
@@ -858,7 +972,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         }
         dispatch({ type: 'SET_DECK_PLAYBACK_RATE', deck, rate });
       },
-      [releaseAutomix],
+      [releaseAutomix, pitchedByHand],
     ),
 
     setAutomixEnabled: useCallback((enabled: boolean) => {
@@ -871,9 +985,32 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }, []),
 
     triggerAutomix: useCallback((timing: MixTiming = 'now') => {
-      // The playing deck hands over to the other one (deck A when neither or both play).
-      const sourceDeckId: 'A' | 'B' =
-        state.deckB.playback.isPlaying && !state.deckA.playback.isPlaying ? 'B' : 'A';
+      const current = stateRef.current;
+      // The playing deck hands over to the other one. With both playing, the one that is heard:
+      // the louder, or of two as loud the one with less left to play. With neither, deck A.
+      const playing = { A: isDeckEnginePlaying('A'), B: isDeckEnginePlaying('B') };
+      const ownsTheMix = (): 'A' | 'B' => {
+        if (playing.A !== playing.B) return playing.A ? 'A' : 'B';
+        if (!playing.A) return 'A';
+        const gains = crossfaderGainsFor(current.crossfaderCurve, current.crossfader);
+        const [a, b] = [current.deckA.playback, current.deckB.playback];
+        const lead = a.volume * gains.a - b.volume * gains.b;
+        if (Math.abs(lead) > SAME_LEVEL) return lead > 0 ? 'A' : 'B';
+        return a.duration - a.currentTime <= b.duration - b.currentTime ? 'A' : 'B';
+      };
+      // A track that has run out has nothing left to mix out of: the other one simply plays.
+      if (!playing.A && !playing.B) {
+        const other = current.deckA.playback.ended ? 'B' : current.deckB.playback.ended ? 'A' : null;
+        const waiting = other && (other === 'A' ? current.deckA : current.deckB);
+        if (other && waiting?.track && !waiting.playback.ended && playDeck(other)) {
+          const over = (other === 'A' ? current.deckB : current.deckA).track;
+          if (over) dispatch({ type: 'MARK_PLAYED', trackId: over.id });
+          dispatch({ type: 'SET_DECK_PLAYING', deck: other, isPlaying: true });
+          dispatch({ type: 'SET_AUTOMIX_STATUS', status: `The other track had run out: playing ${waiting.track.title || waiting.track.fileName}` });
+          return;
+        }
+      }
+      const sourceDeckId = ownsTheMix();
       const targetDeckId: 'A' | 'B' = sourceDeckId === 'A' ? 'B' : 'A';
       const source = sourceDeckId === 'A' ? state.deckA : state.deckB;
       const target = targetDeckId === 'A' ? state.deckA : state.deckB;
@@ -882,6 +1019,13 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       if (!source.track || !sourceAnalysis || !targetAnalysis) {
         dispatch({ type: 'SET_AUTOMIX_STATUS', status: 'Mix: both decks need an analysed track' });
         return;
+      }
+
+      // The mix sets both tempos from here on.
+      for (const deck of ['A', 'B'] as const) {
+        stopGlide(deck);
+        handPitched.current.delete(deck);
+        if (current.hold.on) heldDecks.current.add(deck);
       }
 
       if (!isDeckEnginePlaying(sourceDeckId)) {
@@ -905,9 +1049,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // The status line counts down to the moment the next track is heard, then names the mix.
       const targetName = target.track?.title || target.track?.fileName;
       let planText = '';
-      const chosen = stateRef.current.automix.startBar;
+      // Mix now while Auto counts down means now, not at the entry chosen for Auto's own mix.
+      const chosen = timing === 'now' && current.automix.enabled ? null : current.automix.startBar;
       const startBar = chosen && chosen.trackId === sourceTrackId ? chosen.bar : undefined;
-      const style = stateRef.current.automix.style;
+      const choices = { startBar, style: current.automix.style, holdBpm: heldBpm(current) };
       const plan = startAutomixTransition(sourceDeckId, sourceAnalysis, targetAnalysis, timing, {
         onIncomingStarted: () => {
           incomingStarted = true;
@@ -965,7 +1110,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
             }
           }
         },
-      }, startBar, style);
+      }, choices);
       if (!plan) {
         dispatch({ type: 'SET_AUTOMIX_STATUS', status: 'Mix: could not start the transition' });
         return;
@@ -990,7 +1135,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dispatch({ type: 'SET_AUTOMIX_ACTIVE_DECK', deck: sourceDeckId });
       planText = describePlan(plan);
       dispatch({ type: 'SET_AUTOMIX_STATUS', status: `Mixing soon → ${targetName} · ${planText}` });
-    }, [state.deckA, state.deckB]),
+    }, [state.deckA, state.deckB, stopGlide]),
 
     releaseAutomix,
 
@@ -1027,10 +1172,10 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       const candidates = [...(startId ? [startId] : []), ...ids].map((id) =>
         sequencerTrackFromAnalysis(id, effectiveAnalysis(byId.get(id)!)!),
       );
-      const order = orderSet(candidates, { startId, direction: state.automix.direction });
+      const order = orderSet(candidates, { startId, direction: state.automix.direction, holdBpm: heldBpm(state) });
       const ordered = order.tracks.map((t) => t.id).filter((id) => id !== startId);
       dispatch({ type: 'SET_QUEUE', queue: [...ordered, ...unanalysed] });
-    }, [state.tracks, state.queue, state.deckA, state.deckB, state.automix.direction]),
+    }, [state.tracks, state.queue, state.deckA, state.deckB, state.automix.direction, state.hold]),
 
     setAutomixDirection: useCallback((direction: TempoDirection) => {
       dispatch({ type: 'SET_AUTOMIX_DIRECTION', direction });
@@ -1052,7 +1197,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     nudgeMixStart: useCallback((bars: number) => {
       const { next, startBar } = stateRef.current.automix;
       if (!next || next.live) return;
-      const from = startBar && startBar.trackId === next.outgoingTrackId ? startBar.bar : next.plan.outgoingStartBar;
+      const from = startBar && startBar.trackId === next.outgoingTrackId ? startBar.bar : Math.round(next.plan.outgoingStartBar);
       dispatch({ type: 'SET_MIX_START_BAR', startBar: { trackId: next.outgoingTrackId, bar: Math.max(0, from + bars) } });
     }, []),
 

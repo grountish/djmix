@@ -317,3 +317,38 @@ labels on real arrangements. Deck sync for drifting tracks uses anchors in Phase
 - Open: the manual GAIN offset isn't in the forecast (planner would need the decks' trimDb);
   structure labels (drop/build) are unverified on real tracks — the baseline harness is where
   a change shows.
+
+### Mix now, held tempo, broken beats — done (2026-12-28)
+
+- **Mix now (`timing: 'now'`)** starts on the next 8-bar phrase line (it waited for a 16/32-bar
+  one, and for its tempo ramp on top) and always blends when the tempos can: close to the end of
+  the track the outgoing deck jumps back to an earlier phrase (`replayCandidates`, an
+  `OutgoingLoop` of any length), from the next phrase line, else half line, else bar. Scoring:
+  each bar of waiting, each replayed bar, a level step at the jump (a faded outro doesn't come
+  back loud) and near-silence under the fade-in all cost. The jump comes before a file's closing
+  fade (`DEAD_AIR_DB`), or at the next bar once it is fading; a track already silent (`SILENT_DB`
+  below its loud bars) has nothing to blend, so the next one starts at once. On every blendable
+  pair of the 42-track library, cuts out of a track still heard: 95 % → 0 with 10 s left, 64 % → 0
+  with 30 s; median wait 28 s → 8 s.
+- **The tempo ramp may run on into the overlap** (`placeRamp`, Mix now only), done by the bass
+  swap where possible; the runner checks the beat lock against the rate planned for each beat.
+- **Auto falls back to Mix now** when nothing fits its usual end (switched on with the track
+  nearly over), and starts the waiting deck when a track ran out before it could be mixed.
+- **Which deck**: with both playing, the louder one is mixed out of (it was always A); with one
+  run out, the other simply plays (A used to restart). Mix now also brings forward a mix Auto has
+  armed. Controls left off neutral by a stopped mix are eased back as the next one starts.
+- **Held tempo** (`HOLD` in the top bar, `mixerPrefs.hold`, `PlanPolicy.holdBpm`): decks play at
+  the held BPM with key lock, mixes meet there and the incoming track stays there
+  (`TempoPlan.incomingFinalRate`). Up to ±25 % from a track's own tempo (`MAX_HOLD_DEVIATION`),
+  with a warning past ±10 %. Smart order and Auto's pick then judge tracks by their distance from
+  the held tempo and ignore the direction. A deck whose tempo is moved by hand is let go of until
+  its next track.
+- **Tempos too far apart to blend** hand over with an echo-out (`scheduleEchoOut`): the last beat
+  rings on under the next track instead of a plain fade.
+- **Broken beats** (`structure.ts`, `ANALYZER_VERSION = 12`): a track whose loud bars mostly lack
+  a kick on every beat is judged by the drum pattern those bars share (`brokenBeatBars`), so
+  "Fields", "Figueroa", "Recorddeals" and the like no longer read as beatless and the planner
+  stops shortening their blends. Version 11 analyses stay in use until a track is re-analysed
+  (`OLDEST_USABLE_ANALYSIS`).
+- **Tools**: `mixset --now SECONDS` renders Mix now with that much of the track left,
+  `mixset --hold BPM` a held set; `e2e/mixNow.spec.ts` plays it live.

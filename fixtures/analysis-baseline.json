@@ -123,7 +123,7 @@
     "keySource": "audio",
     "lufs": -10.67,
     "bars": 243,
-    "phrases": "In1 In32 In16 In80 Dr24 Bd8 Bu8 Dr8 Out8 Out8 Out8 Out24 Out16 Out2",
+    "phrases": "In1 In32 In16 Dr112 Bu8 Dr8 Out8 Out8 Out8 Out24 Out16 Out2",
     "tagBpm": 75,
     "tagKey": "10A"
   },
@@ -139,7 +139,7 @@
     "keySource": "audio",
     "lufs": -7.5,
     "bars": 113,
-    "phrases": "In2 In8 Dr8 Bd16 Dr8 Bd32 Dr8 Out24 Out7",
+    "phrases": "In2 In8 Dr96 Dr7",
     "tagBpm": 112,
     "tagKey": "3A"
   },
@@ -171,7 +171,7 @@
     "keySource": "audio",
     "lufs": -9.2,
     "bars": 156,
-    "phrases": "Dr4 Dr144 Out8",
+    "phrases": "Dr4 Dr104 Bd8 Dr32 Out8",
     "tagBpm": 132,
     "tagKey": "7A"
   },
@@ -219,7 +219,7 @@
     "keySource": "audio",
     "lufs": -10.72,
     "bars": 95,
-    "phrases": "Dr7 Bd32 Dr8 Out8 Out40",
+    "phrases": "Dr7 Dr40 Bd8 Dr40",
     "tagBpm": 70,
     "tagKey": "8A"
   },
@@ -235,7 +235,7 @@
     "keySource": "audio",
     "lufs": -10.49,
     "bars": 145,
-    "phrases": "In1 In8 Dr8 Out8 Out8 Out72 Out16 Out24",
+    "phrases": "In1 In8 In8 Dr8 Bd8 Dr48 Bd24 Bu16 Dr24",
     "tagBpm": 150,
     "tagKey": "10A"
   },
@@ -251,7 +251,7 @@
     "keySource": "audio",
     "lufs": -5.96,
     "bars": 132,
-    "phrases": "In3 In56 In8 In48 Dr16 Out1",
+    "phrases": "In3 In8 Dr48 Bu8 Dr64 Out1",
     "tagBpm": 124,
     "tagKey": "11A"
   },
@@ -283,7 +283,7 @@
     "keySource": "audio",
     "lufs": -11.87,
     "bars": 210,
-    "phrases": "In32 Dr16 Bd8 Dr24 Bd8 Dr24 Bd16 Bd24 Dr32 Out24 Out2",
+    "phrases": "In32 Dr96 Bd24 Dr32 Out24 Out2",
     "tagBpm": 130,
     "tagKey": "11A"
   },
@@ -363,7 +363,7 @@
     "keySource": "audio",
     "lufs": -8.9,
     "bars": 109,
-    "phrases": "Dr8 Dr96 Out5",
+    "phrases": "In8 Dr96 Out5",
     "tagBpm": 134,
     "tagKey": "3A"
   },
@@ -427,7 +427,7 @@
     "keySource": "audio",
     "lufs": -9.74,
     "bars": 161,
-    "phrases": "In2 In8 In120 Dr16 Out8 Out7",
+    "phrases": "In2 In8 Dr112 Bd8 Dr24 Dr7",
     "tagBpm": 128,
     "tagKey": "5B"
   },
@@ -443,7 +443,7 @@
     "keySource": "audio",
     "lufs": -9.56,
     "bars": 130,
-    "phrases": "In7 In24 In8 In56 Dr8 Out24 Out3",
+    "phrases": "In7 Dr24 Bd8 Dr56 Bd8 Dr24 Out3",
     "tagBpm": 120,
     "tagKey": "3B"
   },
@@ -507,7 +507,7 @@
     "keySource": "audio",
     "lufs": -9.73,
     "bars": 186,
-    "phrases": "In6 Dr56 Bd16 Dr8 Bd24 Dr16 Bd8 Dr8 Bu8 Dr8 Out24 Out4",
+    "phrases": "In6 Dr56 Bd16 Dr8 Bd16 Dr40 Bu8 Dr16 Out16 Out4",
     "tagBpm": 80,
     "tagKey": "7B"
   },
@@ -555,7 +555,7 @@
     "keySource": "audio",
     "lufs": -12.25,
     "bars": 112,
-    "phrases": "Dr8 Bu8 Dr16 Out8 Out8 Out8 Out16 Out40",
+    "phrases": "Dr40 Bd8 Dr8 Bd8 Bu8 Dr40",
     "tagBpm": 99,
     "tagKey": "5B"
   },
@@ -571,7 +571,7 @@
     "keySource": "audio",
     "lufs": -10.05,
     "bars": 83,
-    "phrases": "In7 In48 Dr4 Out24",
+    "phrases": "Dr7 Bd8 Dr40 Dr4 Dr24",
     "tagBpm": 134,
     "tagKey": "2A"
   },
@@ -587,7 +587,7 @@
     "keySource": "audio",
     "lufs": -11.58,
     "bars": 170,
-    "phrases": "In16 Dr16 Dr120 Dr4 Out8 Out6",
+    "phrases": "In8 In8 In8 In8 Dr8 Bd16 Dr96 Out4 Out8 Out6",
     "tagBpm": 152,
     "tagKey": "3B"
   },
@@ -603,7 +603,7 @@
     "keySource": "audio",
     "lufs": -8.12,
     "bars": 97,
-    "phrases": "Dr1 Bd8 Bd24 Dr8 Bd4 Bd24 Dr8 Out16 Out4",
+    "phrases": "Dr1 Bd8 Bd8 Dr24 Dr4 Dr48 Out4",
     "tagBpm": 131,
     "tagKey": "12A"
   },
@@ -667,7 +667,7 @@
     "keySource": "audio",
     "lufs": -12.12,
     "bars": 82,
-    "phrases": "In16 In8 In24 Dr8 Out24 Out2",
+    "phrases": "Dr16 Bd8 Dr56 Out2",
     "tagBpm": 140,
     "tagKey": "5A"
   }

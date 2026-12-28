@@ -30,6 +30,11 @@ const FADE_IN_SETTLE_BARS = 4;
  */
 const MAX_LOW_COMPENSATION_DB = 6;
 
+/** Bars the incoming fader takes to full level in a blend of `overlapBars`. */
+export function fadeInBars(overlapBars: number): number {
+  return Math.max(1, Math.min(MAX_FADE_IN_BARS, overlapBars - FADE_IN_SETTLE_BARS));
+}
+
 /**
  * EQ blend around the bass swap. The incoming track fades in slowly over most of the blend
  * with its highs and mids eased in; the basslines swap in half a beat right before the swap
@@ -40,7 +45,7 @@ export function blendTemplate(overlapBars: number, bassSwapBar: number): Lane[] 
   const length = overlapBars;
   const swap = bassSwapBar;
   const after = length - swap;
-  const fadeIn = Math.max(1, Math.min(MAX_FADE_IN_BARS, length - FADE_IN_SETTLE_BARS));
+  const fadeIn = fadeInBars(length);
   const incomingMid = [
     { bar: 0, value: -9 },
     { bar: swap / 2, value: -9 },
@@ -102,13 +107,15 @@ export function blendTemplate(overlapBars: number, bassSwapBar: number): Lane[] 
 }
 
 /**
- * Cut for tracks that can't be blended: the outgoing track is filtered and faded over the
- * two bars before the phrase line, where the incoming track starts at full level.
+ * Hand-over for tracks that can't be blended (their beats would never line up): the outgoing
+ * track is thinned out over the two bars before the phrase line and stops on it with its last
+ * beat ringing on in an echo (see scheduleEchoOut), under the incoming track, which starts there
+ * at full level.
  */
 export function cutTemplate(): Lane[] {
   return [
     { target: 'outgoing', control: 'filter', shape: 'linear', points: [{ bar: -2, value: 0 }, { bar: 0, value: OUTRO_HIGHPASS }] },
-    { target: 'outgoing', control: 'fader', shape: 'fall', points: [{ bar: -1, value: 1 }, { bar: 0, value: 0 }] },
+    { target: 'outgoing', control: 'fader', shape: 'fall', points: [{ bar: -1 / 32, value: 1 }, { bar: 0, value: 0 }] },
   ];
 }
 

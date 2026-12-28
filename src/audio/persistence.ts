@@ -1,10 +1,15 @@
 import type { Track, CachedAnalysis, TrackAnalysis } from '@/types';
-import { ANALYZER_VERSION } from './analysis/types';
+import { ANALYZER_VERSION, OLDEST_USABLE_ANALYSIS } from './analysis/types';
 import { createFileFingerprint, fingerprintToKey } from './fileImporter';
 
 /** True when the analysis came from the current analyzer; older results are recomputed. */
 export function isCurrentAnalysis(analysis: { analyzerVersion?: number } | null | undefined): boolean {
   return analysis?.analyzerVersion === ANALYZER_VERSION;
+}
+
+/** True when an older analysis can stay in use until the track has been analysed again. */
+export function isUsableAnalysis(analysis: { analyzerVersion?: number } | null | undefined): boolean {
+  return (analysis?.analyzerVersion ?? 0) >= OLDEST_USABLE_ANALYSIS;
 }
 
 export async function getCachedAnalysis(track: Track): Promise<CachedAnalysis | null> {

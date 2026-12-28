@@ -1,4 +1,5 @@
 import type { Phrase } from '../analysis/types';
+import { fadeInBars } from './templates';
 
 const PHRASE_BARS = 8;
 const OVERLAP_CHOICES = [32, 16, 8];
@@ -12,6 +13,11 @@ export interface MixPointTrack {
    * bass swap avoids a hole: the incoming bass arriving far below the outgoing one.
    */
   lowDb?: number[];
+  /**
+   * Level of the whole track per bar (dB), trim included: a jump back near the end of the track
+   * should land on music about as loud as what it leaves.
+   */
+  levelDb?: number[];
 }
 
 export interface MixPointInput {
@@ -20,12 +26,15 @@ export interface MixPointInput {
     currentBar: number;
   };
   incoming: MixPointTrack;
-  /** Bars the outgoing track needs before the overlap starts (tempo ramp, scheduling). */
+  /**
+   * Bars (fractional) the outgoing track needs before the overlap starts: scheduling, and for
+   * Auto its tempo ramp (Mix now lets the ramp run on into the blend instead of waiting for it).
+   */
   leadBars: number;
   maxOverlapBars: number;
   /**
-   * 'end': mix where the outgoing track runs out (Auto). 'now': at the next 16/32-bar entry
-   * that can be reached (Mix now).
+   * 'end': mix where the outgoing track runs out (Auto). 'now': at the next phrase line, however
+   * little of the track is left (Mix now).
    */
   timing?: MixTiming;
   /**
@@ -55,8 +64,6 @@ export const MIX_STYLES: { style: MixStyle; label: string }[] = [
   { style: 'loop', label: 'Loop' },
 ];
 
-/** Mix-now entries sit on this lattice of the phrase grid (or on a section start). */
-const ENTRY_BARS = 16;
 
 export interface MixPoints {
   /** 0 means no overlap: a cut on the phrase line. */
@@ -198,8 +205,39 @@ const END_SLACK_BARS = PHRASE_BARS;
  * the track's end, and its repeats are counted separately.
  */
 const EARLY_WEIGHT = 0.5;
-/** Mix now: a later entry than the next one needs a good reason. */
+/** Mix now: per bar of waiting. A later entry than the next phrase line needs a good reason. */
 const LATE_WEIGHT = 1;
+/** Mix now: entries further ahead than this aren't considered (the next line is at most 8 away). */
+const NOW_WINDOW_BARS = 3 * PHRASE_BARS;
+/**
+ * Mix now, close to the end of the track: the outgoing track jumps back to an earlier phrase to
+ * make the bars the blend needs. This far back at most, and at most this many times.
+ */
+const MAX_REPLAY_BARS = 8 * PHRASE_BARS;
+const MAX_NOW_WRAPS = 4;
+/**
+ * Per replayed bar, and per bar past two phrases of them: music just heard is worth a blend,
+ * not worth a long one.
+ */
+const REPLAY_WEIGHT = 0.25;
+const LONG_REPLAY_WEIGHT = 0.75;
+const LONG_REPLAY_BARS = 2 * PHRASE_BARS;
+/** Mix now: an 8-bar blend is over before it is heard as one; a jump back buys a longer one. */
+const SHORT_BLEND_COST = 3;
+/** Per dB² the level changes at a jump back, past a tolerance: a faded outro doesn't come back loud. */
+const JUMP_LEVEL_WEIGHT = 0.1;
+const JUMP_LEVEL_TOLERANCE_DB = 3;
+const MAX_JUMP_LEVEL_DB = 20;
+/** Bars averaged on each side of a jump back. */
+const JUMP_LEVEL_BARS = 2;
+/**
+ * Per bar the outgoing track is all but silent while the incoming one is still fading in: a hole
+ * in the mix, so such an end gets a quick fade-in.
+ */
+const DEAD_AIR_WEIGHT = 4;
+const DEAD_AIR_DB = 20;
+/** Below its loud bars by this much, a track has ended for the listener, whatever its file still holds. */
+const SILENT_DB = 30;
 /** Per bar the incoming drop comes after the swap: the energy should carry on, not wait. */
 const DROP_DELAY_WEIGHT = 0.05;
 /** Intro bars before the first phrase line that are played rather than skipped. */
@@ -274,9 +312,10 @@ const PHRASE_DRIFT_WEIGHT = 1;
  * combination of overlap length, outgoing start, incoming cue and bass-swap bar is scored:
  * both tracks should have their kick before the swap, the incoming drop should land on the
  * swap (or failing that the outgoing bass should leave there), longer is better, Auto ends the
- * blend within a phrase of the track's end while Mix now wants the next entry. When the
+ * blend within a phrase of the track's end while Mix now wants the next phrase line. When the
  * outgoing track hasn't the bars left for a 16-bar blend, one of its kick phrases is looped to
- * make them. The loop style also tries every sparse phrase of the incoming intro held on a loop
+ * make them; for Mix now it can also jump back to an earlier phrase, from the last bar it
+ * plays if need be, so it blends however late it is pressed. The loop style also tries every sparse phrase of the incoming intro held on a loop
  * (its drop then comes that much later), and loops the outgoing track whenever that scores better.
  */
 export function chooseMixPoints(input: MixPointInput): MixPoints {
@@ -284,7 +323,9 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
   const gridOut = phraseGrid(outgoing.phrases);
   const gridIn = phraseGrid(incoming.phrases);
   const drop = firstDropBar(incoming.phrases);
+  const now = input.timing === 'now';
   const earliest = Math.ceil(outgoing.currentBar + input.leadBars);
+  const earliestBeat = Math.ceil((outgoing.currentBar + input.leadBars) * 4) / 4;
   const kickOut = barFlags(outgoing.phrases, outgoing.barCount, (p) => p.hasKick);
   const bassOut = barFlags(outgoing.phrases, outgoing.barCount, (p) => p.hasBass);
   const kickIn = barFlags(incoming.phrases, incoming.barCount, (p) => p.hasKick);
@@ -292,8 +333,11 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
   const firstKick = kickIn ? Math.max(0, kickIn.indexOf(true)) : 0;
   const exits = energyExits(outgoing.phrases);
   const entries = energyEntries(incoming.phrases);
-  const nowEntries = input.timing === 'now' ? entryBars(outgoing.phrases, gridOut) : [];
-  const firstEntry = nowEntries.find((bar) => bar >= earliest);
+  const loudOut = outgoing.levelDb && percentile90(outgoing.levelDb);
+  // Many files end on a few bars of fade and silence. Mix now jumps back before the music dies
+  // away, or at the next bar once it is fading; past the last sound there is nothing to blend.
+  const fadesFrom = endAbove(outgoing, loudOut, DEAD_AIR_DB);
+  const silentFrom = endAbove(outgoing, loudOut, SILENT_DB);
 
   const loopStyle = input.style === 'loop';
   // Cues sit on the incoming phrase grid, so its phrases land on the outgoing ones. For a blend
@@ -352,7 +396,9 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
     // so that everything before the overlap is the track as it is (countdowns rely on it).
     const loopEnd = loop ? loop.startBar + loop.bars : Infinity;
     // Outgoing lines along the looped timeline: the loop's phrase starts over every 8 bars.
-    const isLineOut = (bar: number) => (bar < loopEnd ? gridOut.isLine(bar) : (bar - loopEnd) % PHRASE_BARS === 0);
+    // (a jump back further than a phrase plays that stretch with the lines it has).
+    const isLineOut = (bar: number) =>
+      bar < loopEnd ? gridOut.isLine(bar) : (bar - loopEnd) % loop!.bars === 0 || gridOut.isLine(trackBar(bar));
     // Overlap bars from the first line of `isLine` that isn't a whole number of phrases after `from`.
     const drift = (isLine: (bar: number) => boolean, from: number, overlap: number) => {
       for (let bar = from + 1; bar < from + overlap; bar++) if (isLine(bar) && (bar - from) % PHRASE_BARS !== 0) return from + overlap - bar;
@@ -361,16 +407,15 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
     let best: Scored | null = null;
     for (const overlap of OVERLAP_CHOICES) {
       if (overlap > input.maxOverlapBars) continue;
-      if (loop && overlap < LOOP_BELOW_BARS) continue;
+      if (loop && !now && overlap < LOOP_BELOW_BARS) continue;
       const latest = loop ? loopEnd : outgoing.barCount - overlap;
       const starts: number[] = [];
       if (forcedStart !== undefined) {
         if (forcedStart <= latest) starts.push(forcedStart);
-      } else if (input.timing === 'now') {
-        const entry = nowEntries.find((bar) => bar >= earliest && bar <= latest);
-        if (entry !== undefined) starts.push(entry);
+      } else if (now) {
+        for (const bar of gridOut.lines) if (bar >= earliest && bar <= Math.min(latest, earliest + NOW_WINDOW_BARS)) starts.push(bar);
         // The first repeat is an entry of its own: the phrase starts over there.
-        if (loop && loopEnd >= earliest && entry !== loopEnd) starts.push(loopEnd);
+        if (loop && loopEnd >= earliest && !starts.includes(loopEnd)) starts.push(loopEnd);
       } else {
         // Auto: the track plays to its end (a looped phrase is its end). The deck's own outro
         // or last drop is what the incoming track comes in over.
@@ -382,9 +427,15 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
         // The blend reaches the loop (else it is a plain blend, and those were searched) and
         // doesn't outstay it.
         const wraps = loopWrapsBy(loop, start + overlap - 1);
-        if (loop && (wraps === 0 || wraps > MAX_LOOP_WRAPS)) continue;
-        const timing =
-          input.timing === 'now' ? LATE_WEIGHT * (start - (firstEntry ?? start)) : loop ? 0 : EARLY_WEIGHT * (latest - start);
+        if (loop && (wraps === 0 || wraps > (now ? MAX_NOW_WRAPS : MAX_LOOP_WRAPS))) continue;
+        // A loop that isn't whole phrases (a jump from between two lines) is played once.
+        if (loop && wraps > 1 && loop.bars % PHRASE_BARS !== 0) continue;
+        let timing = now ? LATE_WEIGHT * (start - earliest) : loop ? 0 : EARLY_WEIGHT * (latest - start);
+        if (now) {
+          if (overlap < LOOP_BELOW_BARS) timing += SHORT_BLEND_COST;
+          if (loop) timing += replayCost(outgoing.levelDb, loop, start + overlap - loopEnd);
+          timing += DEAD_AIR_WEIGHT * deadAir(outgoing.levelDb, loudOut, trackBar, start, overlap);
+        }
         const driftOut = drift(isLineOut, start, overlap);
         for (const cue of cues) {
           if (cue + overlap > incomingBars) continue;
@@ -449,15 +500,24 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
     return current;
   };
 
-  let best = searchAll(undefined, null);
-  if (loopStyle || !best || best.overlapBars < LOOP_BELOW_BARS) {
+  // Mix now with the outgoing track gone silent: nothing to blend with, the next one just starts.
+  const runOut = now && silentFrom < outgoing.barCount && earliestBeat >= silentFrom;
+  let best = runOut ? null : searchAll(undefined, null);
+  if (runOut) {
+    // Cut below.
+  } else if (loopStyle || !best || best.overlapBars < LOOP_BELOW_BARS) {
     // Loop candidates: one phrase on the outgoing grid, kick throughout, still ahead of the
     // deck (its end is where the first jump back happens) and inside the track. For Auto it is
     // the track's last phrase: a loop stands in for the end, not for the rest of the track.
-    const minLoopEnd = input.timing === 'now' ? 0 : outgoing.barCount - END_SLACK_BARS;
+    const minLoopEnd = now ? 0 : outgoing.barCount - END_SLACK_BARS;
+    const jumpBy = Math.min(outgoing.barCount, Math.max(fadesFrom, earliest));
     for (const loop of loopCandidates(outgoing.barCount, gridOut, Math.max(earliest, minLoopEnd), kickOut)) {
+      if (now && loop.startBar + loop.bars > Math.min(jumpBy, earliest + NOW_WINDOW_BARS)) continue;
       best = searchAll(loop, best);
     }
+    // Mix now near the end: jump back to an earlier phrase from the next phrase line, or from
+    // the last bar there is.
+    if (now) for (const loop of replayCandidates(jumpBy, gridOut, earliest)) best = searchAll(loop, best);
   }
 
   if (best) {
@@ -486,10 +546,12 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
   }
 
   // No blend: cut straight into the incoming track's main section so the energy carries on —
-  // at the next entry for 'now', else on the last phrase line before the final phrase.
-  if (input.timing === 'now') {
-    const entry = nowEntries.find((bar) => bar >= earliest && bar < outgoing.barCount);
-    if (entry !== undefined) return { overlapBars: 0, outgoingStartBar: entry, incomingStartBar: Math.min(drop, latestCue), bassSwapBar: 0 };
+  // for 'now' at the next phrase line, or as soon as possible when none is left; else on the
+  // last phrase line before the final phrase.
+  if (now) {
+    const entry = runOut ? earliestBeat : (forcedStart ?? gridOut.nextLine(earliest) ?? earliestBeat);
+    const start = entry <= outgoing.barCount ? entry : earliestBeat;
+    return { overlapBars: 0, outgoingStartBar: start, incomingStartBar: Math.min(drop, latestCue), bassSwapBar: 0 };
   }
   let cut = outgoing.barCount - PHRASE_BARS;
   while (cut >= earliest && !gridOut.isLine(cut)) cut--;
@@ -526,6 +588,13 @@ function irregularLead(grid: PhraseGrid, cue: number): number {
   return 0;
 }
 
+/** The bar after the last one within `below` dB of the track's loud bars; its end without levels. */
+function endAbove(track: MixPointTrack, loud: number | undefined, below: number): number {
+  let end = track.barCount;
+  if (track.levelDb && loud !== undefined) while (end > 0 && track.levelDb[end - 1] < loud - below) end--;
+  return end;
+}
+
 /** Phrases of the outgoing track that can be looped, latest first. None without kick information. */
 function loopCandidates(barCount: number, grid: PhraseGrid, earliest: number, kick: boolean[] | null): OutgoingLoop[] {
   if (!kick) return [];
@@ -535,6 +604,54 @@ function loopCandidates(barCount: number, grid: PhraseGrid, earliest: number, ki
     if (countTrue(kick, start, PHRASE_BARS) === PHRASE_BARS) loops.push({ startBar: start, bars: PHRASE_BARS });
   }
   return loops;
+}
+
+/**
+ * Jumps back that make room for a blend close to the end of the track, for Mix now: from the
+ * next phrase line the deck can still reach before `end`, where the music dies away (the end of
+ * its last whole phrase counts), else the next half phrase, else the next bar; back to any phrase
+ * line up to `MAX_REPLAY_BARS` earlier. After a jump from between two lines only one pass is
+ * played, so the phrases of both tracks still line up from the jump on.
+ */
+function replayCandidates(end: number, grid: PhraseGrid, earliest: number): OutgoingLoop[] {
+  const lastLine = grid.lines[grid.lines.length - 1];
+  const reachable = (bar: number) => bar >= earliest && bar <= end;
+  const wholeEnd = lastLine + PHRASE_BARS;
+  const line = [...grid.lines, wholeEnd].find(reachable);
+  const half = [...grid.lines.map((bar) => bar + PHRASE_BARS / 2)].find((bar) => reachable(bar) && (grid.isHalfLine(bar) || bar > lastLine));
+  const from = line ?? half ?? (reachable(earliest) ? earliest : undefined);
+  if (from === undefined) return [];
+  // Latest first: of two as good, the phrase heard most recently.
+  const loops: OutgoingLoop[] = [];
+  for (const start of [...grid.lines].reverse()) {
+    const bars = from - start;
+    if (bars < PHRASE_BARS || bars > MAX_REPLAY_BARS) continue;
+    loops.push({ startBar: start, bars });
+  }
+  return loops;
+}
+
+/** What jumping back costs: the music heard again, and how much louder or quieter it resumes. */
+function replayCost(level: number[] | undefined, loop: OutgoingLoop, replayed: number): number {
+  const cost = REPLAY_WEIGHT * Math.min(replayed, LONG_REPLAY_BARS) + LONG_REPLAY_WEIGHT * Math.max(0, replayed - LONG_REPLAY_BARS);
+  if (!level) return cost;
+  const end = loop.startBar + loop.bars;
+  const before = level.slice(Math.max(0, end - JUMP_LEVEL_BARS), end);
+  const after = level.slice(loop.startBar, loop.startBar + JUMP_LEVEL_BARS);
+  if (before.length === 0 || after.length === 0) return cost;
+  const step = Math.min(MAX_JUMP_LEVEL_DB, Math.max(0, Math.abs(powerMean(after) - powerMean(before)) - JUMP_LEVEL_TOLERANCE_DB));
+  return cost + JUMP_LEVEL_WEIGHT * step ** 2;
+}
+
+/**
+ * Bars in the first half of the incoming fade-in where the outgoing track is all but silent
+ * (`DEAD_AIR_DB` below its loud bars, or past its end).
+ */
+function deadAir(level: number[] | undefined, loud: number | undefined, trackBar: (bar: number) => number, start: number, overlap: number): number {
+  if (!level || loud === undefined) return 0;
+  let bars = 0;
+  for (let bar = start; bar < start + fadeInBars(overlap) / 2; bar++) if ((level[trackBar(bar)] ?? -120) < loud - DEAD_AIR_DB) bars++;
+  return bars;
 }
 
 /**
@@ -601,18 +718,25 @@ function bassHole(
   swap: number,
 ): number {
   if (!outLow || !inLow || outLow.length === 0) return 0;
-  const powerMean = (levels: (number | undefined)[]) => {
-    const known = levels.filter((db): db is number => db !== undefined);
-    if (known.length === 0) return undefined;
-    return 10 * Math.log10(known.reduce((sum, db) => sum + Math.pow(10, db / 10), 0) / known.length);
-  };
-  const before: (number | undefined)[] = [];
-  for (let bar = start + swap - BASS_HOLE_BARS; bar < start + swap; bar++) before.push(outLow[trackBar(bar)]);
+  const before: number[] = [];
+  for (let bar = start + swap - BASS_HOLE_BARS; bar < start + swap; bar++) {
+    const db = outLow[trackBar(bar)];
+    if (db !== undefined) before.push(db);
+  }
+  if (before.length === 0) return 0;
   const after: number[] = [];
   for (let bar = cue + swap; bar < cue + swap + BASS_HOLE_BARS; bar++) after.push(inLow[bar] ?? -120);
-  const outgoingDb = powerMean(before);
-  if (outgoingDb === undefined) return 0;
-  return Math.min(MAX_BASS_HOLE_DB, Math.max(0, outgoingDb - powerMean(after)! - BASS_HOLE_TOLERANCE_DB));
+  return Math.min(MAX_BASS_HOLE_DB, Math.max(0, powerMean(before) - powerMean(after) - BASS_HOLE_TOLERANCE_DB));
+}
+
+/** Mean of levels in dB, taken in power. */
+function powerMean(levels: number[]): number {
+  return 10 * Math.log10(levels.reduce((sum, db) => sum + Math.pow(10, db / 10), 0) / levels.length);
+}
+
+/** How loud the track's loud bars are. */
+function percentile90(levels: number[]): number | undefined {
+  return [...levels].sort((a, b) => a - b)[Math.floor(levels.length * 0.9)];
 }
 
 /**
@@ -679,18 +803,6 @@ function energyExits(phrases: Phrase[]): number[] {
     if ((before.hasKick && !after.hasKick) || (before.hasBass && !after.hasBass)) exits.push(after.startBar);
   }
   return exits;
-}
-
-/** Section starts and the 16-bar lattice of the phrase grid, ascending. */
-function entryBars(phrases: Phrase[], grid: PhraseGrid): number[] {
-  const bars = new Set(phrases.map((p) => p.startBar).filter((bar) => bar > 0));
-  // Every other line, counted from the first line and again after an irregular phrase.
-  let runStart = 0;
-  grid.lines.forEach((bar, i) => {
-    if (i > 0 && bar - grid.lines[i - 1] !== PHRASE_BARS) runStart = i;
-    if ((i - runStart) % (ENTRY_BARS / PHRASE_BARS) === 0 && bar > 0) bars.add(bar);
-  });
-  return [...bars].sort((a, b) => a - b);
 }
 
 /** Whether bars [start, start + 8) are one phrase: a line on each end (or the track's end). */

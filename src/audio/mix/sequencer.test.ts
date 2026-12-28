@@ -121,6 +121,19 @@ describe('transitionScore', () => {
     for (let i = 1; i < tempos.length; i++) expect(tempos[i]).toBeLessThan(tempos[i - 1]);
   });
 
+  it('judges tracks by the held tempo, not by each other, whatever the direction', () => {
+    const from = track('a', 126, '8A');
+    const near = track('b', 130, '8A');
+    const far = track('c', 118, '8A');
+    for (const direction of ['up', 'down', 'any'] as const) {
+      const options = { direction, holdBpm: 130 };
+      expect(transitionScore(from, near, options).score).toBeGreaterThan(transitionScore(from, far, options).score);
+    }
+    // 100 → 128 can't be beatmatched on its own; held at 114 it can.
+    expect(transitionScore(track('d', 100, '8A'), track('e', 128, '8A')).canBlend).toBe(false);
+    expect(transitionScore(track('d', 100, '8A'), track('e', 128, '8A'), { holdBpm: 114 }).canBlend).toBe(true);
+  });
+
   it('follows the chosen tempo direction', () => {
     const from = track('a', 120, '8A');
     const up = track('b', 124, '8A');

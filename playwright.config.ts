@@ -9,7 +9,8 @@ export default defineConfig({
   testDir: './e2e',
   timeout: 8 * 60_000,
   expect: { timeout: 30_000 },
-  workers: 1,
+  // One browser per spec file, side by side: each plays its own set in real time.
+  workers: 2,
   retries: 0,
   reporter: [['list']],
   use: {

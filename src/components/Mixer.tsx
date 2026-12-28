@@ -101,6 +101,8 @@ interface MixerProps {
   onCrossfaderCurveChange: (settings: CrossfaderSettings) => void;
   automixEnabled: boolean;
   isTransitioning: boolean;
+  /** Auto has its next mix lined up but it can't be heard yet: Mix now brings it forward. */
+  mixPending: boolean;
   canTriggerAutomix: boolean;
   onAutomixToggle: () => void;
   onTriggerAutomix: () => void;
@@ -122,6 +124,7 @@ export function Mixer({
   onCrossfaderCurveChange,
   automixEnabled,
   isTransitioning,
+  mixPending,
   canTriggerAutomix,
   onAutomixToggle,
   onTriggerAutomix,
@@ -341,11 +344,11 @@ export function Mixer({
           AUTO
         </button>
         <button
-          className={`btn-mixnow ${isTransitioning ? 'busy' : ''}`}
+          className={`btn-mixnow ${isTransitioning && !mixPending ? 'busy' : ''}`}
           onClick={onTriggerAutomix}
-          disabled={!canTriggerAutomix || isTransitioning}
-          title="Mix into the other deck at the next 16/32-bar entry">
-          {isTransitioning ? 'MIXING' : 'MIX NOW'}
+          disabled={!canTriggerAutomix || (isTransitioning && !mixPending)}
+          title="Mix into the other deck at the next phrase line. Close to its end, the playing track goes back a phrase or two to make room for the blend">
+          {isTransitioning && !mixPending ? 'MIXING' : 'MIX NOW'}
         </button>
       </div>
 

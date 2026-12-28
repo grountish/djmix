@@ -24,6 +24,15 @@ const DISPATCH_INTERVAL_MS = 30;
 
 let planPolicy: Partial<PlanPolicy> = {};
 
+/** The user's choices for one transition. */
+export interface MixChoices {
+  /** Outgoing bar for the overlap to start on (see MixPointInput). */
+  startBar?: number;
+  style?: MixStyle;
+  /** Tempo the set is held at, BPM; null or absent: each track its own. */
+  holdBpm?: number | null;
+}
+
 /** Overrides for every plan made from now on (e.g. a shorter maximum blend); {} resets. */
 export function setPlanPolicy(policy: Partial<PlanPolicy>): void {
   planPolicy = policy;
@@ -75,8 +84,7 @@ export function previewTransition(
   outgoing: AudioAnalysis,
   incoming: AudioAnalysis,
   timing: MixTiming = 'end',
-  startBar?: number,
-  style?: MixStyle,
+  choices: MixChoices = {},
 ): TransitionPlan | null {
   const player = getDeckPlayer(outgoingId);
   if (!player.isPlaying) return null;
@@ -91,9 +99,9 @@ export function previewTransition(
     },
     incoming: { analysis: incoming, trimDb: deckTrimDb(incomingId) },
     timing,
-    startBar,
-    style,
-    policy: planPolicy,
+    startBar: choices.startBar,
+    style: choices.style,
+    policy: { holdBpm: choices.holdBpm ?? null, ...planPolicy },
   });
 }
 
@@ -134,15 +142,14 @@ export function startAutomixTransition(
   incoming: AudioAnalysis,
   timing: MixTiming,
   callbacks: AutomixCallbacks,
-  startBar?: number,
-  style?: MixStyle,
+  choices: MixChoices = {},
 ): TransitionPlan | null {
   cancelTransition();
   const incomingId: DeckId = outgoingId === 'A' ? 'B' : 'A';
   const outgoingPlayer = getDeckPlayer(outgoingId);
   const incomingPlayer = getDeckPlayer(incomingId);
   if (!incomingPlayer.audioBuffer) return null;
-  const plan = previewTransition(outgoingId, outgoing, incoming, timing, startBar, style);
+  const plan = previewTransition(outgoingId, outgoing, incoming, timing, choices);
   if (!plan) return null;
 
   const graph = getMixGraph();
@@ -225,13 +232,17 @@ export function describePlan(plan: TransitionPlan): string {
   const tempo = `${plan.tempo.meetBpm.toFixed(1)} BPM`;
   const keys = `${plan.harmonic.outgoingKey}→${plan.harmonic.incomingKey}`;
   const shift = plan.incomingSemitones ? ` (${plan.incomingSemitones > 0 ? '+' : ''}${plan.incomingSemitones} st)` : '';
-  const loop = plan.outgoingLoop ? `, looping bars ${plan.outgoingLoop.startBar + 1}–${plan.outgoingLoop.startBar + plan.outgoingLoop.bars}` : '';
+  const out = plan.outgoingLoop;
+  const outEnd = out ? Math.floor(out.startBar + out.bars) : 0;
+  // A phrase repeated is a loop; anything longer reads as a jump back.
+  const loop = !out ? '' : out.bars === 8 ? `, looping bars ${out.startBar + 1}–${outEnd}` : `, jumping back to bar ${out.startBar + 1} after bar ${outEnd}`;
+  const at = Math.floor(plan.outgoingStartBar) + 1;
   const intro = plan.incomingLoop;
   const held = intro ? ` (its bars ${intro.startBar + 1}–${intro.startBar + intro.bars} played ${intro.repeats + 1}×)` : '';
   const what =
     plan.kind === 'blend'
-      ? `${plan.overlapBars}-bar ${intro ? 'loop mix' : 'blend'} at bar ${plan.outgoingStartBar + 1}, next track in from its bar ${plan.incomingStartBar + 1}${held}, bass swap at bar ${plan.outgoingStartBar + plan.bassSwapBar + 1}${loop}`
-      : `cut at bar ${plan.outgoingStartBar + 1} into bar ${plan.incomingStartBar + 1}`;
+      ? `${plan.overlapBars}-bar ${intro ? 'loop mix' : 'blend'} at bar ${at}, next track in from its bar ${plan.incomingStartBar + 1}${held}, bass swap ${plan.bassSwapBar} bars in${loop}`
+      : `echo out at bar ${at} into bar ${plan.incomingStartBar + 1}`;
   const warnings = plan.warnings.length ? ` · ⚠ ${plan.warnings.join('; ')}` : '';
   return `${what} · ${tempo} · ${keys}${shift}${warnings}`;
 }

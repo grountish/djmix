@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { planTempo } from './tempoPlan';
+import { holdRate, planTempo } from './tempoPlan';
 
 describe('planTempo', () => {
   it('meets halfway so neither track strays far from its own tempo', () => {
@@ -24,6 +24,23 @@ describe('planTempo', () => {
   it('blends up to about 21% apart and cuts beyond', () => {
     expect(planTempo(100, 1, 121).canBlend).toBe(true);
     expect(planTempo(100, 1, 128).canBlend).toBe(false);
+  });
+
+  it('meets at a held tempo, and leaves the incoming track there', () => {
+    const plan = planTempo(124, 130 / 124, 128, undefined, 130);
+    expect(plan).toMatchObject({ canBlend: true, meetBpm: 130, outgoingRampBars: 0, incomingRampBars: 0 });
+    expect(plan.incomingRate).toBeCloseTo(130 / 128, 12);
+    expect(plan.incomingFinalRate).toBe(plan.incomingRate);
+    // Switched on mid-track: the outgoing deck still has to get there.
+    expect(planTempo(124, 1, 128, undefined, 130).outgoingRampBars).toBe(10);
+  });
+
+  it("doesn't take a track more than a quarter from its own tempo to hold one", () => {
+    expect(holdRate(150, 130)).toBeCloseTo(130 / 150, 12);
+    expect(holdRate(180, 130)).toBeNull();
+    expect(planTempo(124, 1, 180, undefined, 130)).toMatchObject({ canBlend: false, incomingFinalRate: 1 });
+    // A set coming from such a track still lands on the held tempo.
+    expect(planTempo(180, 1, 124, undefined, 130).incomingFinalRate).toBeCloseTo(130 / 124, 12);
   });
 
   it('ramps the outgoing track from where it currently plays', () => {

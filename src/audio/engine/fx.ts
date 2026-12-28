@@ -206,6 +206,43 @@ export function setFx(fx: ChannelFx, settings: FxSettings): void {
   applyTempo(fx);
 }
 
+/** Echo-out: the repeats are a beat apart, each half as loud as the one before. */
+const ECHO_OUT_FEEDBACK = 0.5;
+const ECHO_OUT_LEVEL = 0.8;
+/** Beats after which the tail is inaudible and the effect is put back. */
+const ECHO_OUT_BEATS = 8;
+
+/**
+ * The echo-out move at clock time `at`: the beat before it goes into the echo, whose repeats
+ * ring on once the channel's fader is down. Everything is scheduled, the way back to the
+ * channel's own setting included; the parameters are returned so a caller can take the move
+ * back (cancel them, then `setFx` with the channel's settings). Leaves an effect the user has
+ * switched on alone.
+ */
+export function scheduleEchoOut(fx: ChannelFx, at: number, bpm: number): AudioParam[] {
+  if (fx.settings.type !== null || !(bpm > 0)) return [];
+  const { ctx, echo, wet } = fx;
+  const beat = 60 / bpm;
+  const from = Math.max(ctx.currentTime, at - beat);
+  const end = at + ECHO_OUT_BEATS * beat;
+  const moves: [AudioParam, [number, number][]][] = [
+    [echo.delay.delayTime, [[from, echoDelaySeconds(1, bpm)], [end, echoDelaySeconds(fx.settings.beats, fx.bpm)]]],
+    [echo.feedback.gain, [[from, ECHO_OUT_FEEDBACK], [end, ECHO_FEEDBACK_BASE + ECHO_FEEDBACK_RANGE * clamp(fx.settings.amount, 0, 1)]]],
+    [echo.input.gain, [[from, 1], [at, 0]]],
+    [wet.gain, [[from, ECHO_OUT_LEVEL], [end, 0]]],
+  ];
+  for (const [param, steps] of moves) {
+    param.cancelScheduledValues(ctx.currentTime);
+    let held = param.value;
+    for (const [time, value] of steps) {
+      param.setValueAtTime(held, time);
+      param.linearRampToValueAtTime(value, time + SMOOTHING);
+      held = value;
+    }
+  }
+  return moves.map(([param]) => param);
+}
+
 /** The deck's playing tempo (track BPM × rate): echo delay and sweep rates follow it. */
 export function setFxTempo(fx: ChannelFx, bpm: number): void {
   if (!(bpm > 0)) return;

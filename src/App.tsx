@@ -4,8 +4,10 @@ import { dedupeTracks } from '@/store/library';
 import { Browser, Deck, Mixer, Settings } from '@/components';
 import { BadMixButton } from '@/components/BadMixButton';
 import { NextMix } from '@/components/NextMix';
+import { TempoHoldControl } from '@/components/TempoHoldControl';
 import { SYNC_MODES } from '@/audio/engine/sync';
 import { MIX_STYLES, type MixStyle } from '@/audio/mix/mixPoints';
+import { holdRate } from '@/audio/mix/tempoPlan';
 import { loudnessTrimDb } from '@/audio/engine/curves';
 import type { MixMarks } from '@/components/Waveform';
 import { useAutoDj } from '@/store/useAutoDj';
@@ -22,6 +24,7 @@ import {
   setCachedAnalysis,
   createAnalysisFromCache,
   isCurrentAnalysis,
+  isUsableAnalysis,
   isElectronEnvironment,
 } from '@/audio';
 import type { DeckState, SyncMode, Track, TrackAnalysis } from '@/types';
@@ -157,7 +160,7 @@ export function App() {
               ...track,
               waveformData: undefined,
               spectralWaveform: undefined,
-              analysis: current ? track.analysis : null,
+              analysis: isUsableAnalysis(track.analysis) ? track.analysis : null,
               analysisStatus: current ? 'complete' : 'pending',
             };
           });
@@ -271,6 +274,11 @@ export function App() {
   const playingDeck = [state.deckA, state.deckB].find((d) => d.playback.isPlaying && d.track);
   const playingBpm = playingDeck?.track ? effectiveAnalysis(playingDeck.track)?.bpm : undefined;
   const masterBpm = playingBpm ? playingBpm * playingDeck!.playback.playbackRate : null;
+  // A mix Auto has armed, its next track not heard yet.
+  const mixPending =
+    state.automix.isTransitioning &&
+    next?.timing === 'end' &&
+    !(next.incoming === 'A' ? state.deckA : state.deckB).playback.isPlaying;
   const analysing = state.tracks.filter((t) => t.analysisStatus === 'pending' || t.analysisStatus === 'analyzing').length;
 
   return (
@@ -281,6 +289,12 @@ export function App() {
           <span className="clock-value">{masterBpm ? masterBpm.toFixed(2) : '—'}</span>
           <span className="clock-label">BPM</span>
         </div>
+        <TempoHoldControl
+          hold={state.hold}
+          playingBpm={masterBpm}
+          outOfReach={!!playingBpm && holdRate(playingBpm, state.hold.bpm) === null}
+          onChange={actions.setTempoHold}
+        />
         <label className="topbar-sync" title="What SYNC lines up: the tempo only, or also the beat, the bar or the phrase">
           <span>SYNC</span>
           <select value={state.syncMode} onChange={(e) => actions.setSyncMode(e.target.value as SyncMode)}>
@@ -357,6 +371,7 @@ export function App() {
           onCrossfaderCurveChange={actions.setCrossfaderCurve}
           automixEnabled={state.automix.enabled}
           isTransitioning={state.automix.isTransitioning}
+          mixPending={mixPending}
           canTriggerAutomix={!!state.deckA.track?.analysis && !!state.deckB.track?.analysis}
           onAutomixToggle={() => actions.setAutomixEnabled(!state.automix.enabled)}
           onTriggerAutomix={() => actions.triggerAutomix('now')}

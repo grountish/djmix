@@ -1,6 +1,6 @@
 import { OfflineAudioContext } from 'node-web-audio-api';
 import { describe, expect, it } from 'vitest';
-import { echoDelaySeconds, lfoHz, setFx, setFxTempo } from './fx';
+import { echoDelaySeconds, lfoHz, scheduleEchoOut, setFx, setFxTempo } from './fx';
 import { createMixGraph, getChannelFx, type MixGraph } from './mixGraph';
 
 const SAMPLE_RATE = 48000;
@@ -55,6 +55,29 @@ describe('channel effects', () => {
     // Silence between the repeats.
     expect(rms(out, IMPULSE_AT + 0.1, IMPULSE_AT + 0.45)).toBeLessThan(SILENCE);
     expect(rms(out, IMPULSE_AT + 0.55, IMPULSE_AT + 0.95)).toBeLessThan(SILENCE);
+  });
+
+  it('echo-out catches the beat before the cut and is gone eight beats later', async () => {
+    // 120 BPM, cut at 0.5: the impulse at 0.2 is in the last beat; its repeats come every 0.5 s.
+    const out = await renderImpulse((graph) => void scheduleEchoOut(getChannelFx(graph, 'A'), 0.5, 120), 6);
+    const repeat = (n: number) => around(out, IMPULSE_AT + 0.5 * n);
+    expect(repeat(1)).toBeGreaterThan(0.001);
+    expect(repeat(2)).toBeLessThan(0.7 * repeat(1));
+    expect(repeat(3)).toBeLessThan(0.7 * repeat(2));
+    expect(rms(out, 4.7, 6)).toBeLessThan(SILENCE);
+    // After the cut nothing new goes into the echo.
+    const late = await renderImpulse((graph) => void scheduleEchoOut(getChannelFx(graph, 'A'), 0.1, 120));
+    expect(around(late, IMPULSE_AT + 0.5)).toBeLessThan(SILENCE);
+  });
+
+  it("echo-out leaves the user's own effect alone", async () => {
+    const own = (graph: MixGraph) => setFx(getChannelFx(graph, 'A'), { type: 'flanger', beats: 1, amount: 0.5 });
+    const plain = await renderImpulse(own);
+    const cut = await renderImpulse((graph) => {
+      own(graph);
+      expect(scheduleEchoOut(getChannelFx(graph, 'A'), 0.5, 120)).toEqual([]);
+    });
+    expect(cut).toEqual(plain);
   });
 
   it('echo follows the deck tempo', async () => {

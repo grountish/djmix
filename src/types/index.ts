@@ -62,6 +62,8 @@ export type AnalysisStatus = 'pending' | 'analyzing' | 'complete' | 'error';
 
 export interface PlaybackState {
   isPlaying: boolean;
+  /** The track ran out by itself (until the deck is played, moved or loaded again). */
+  ended?: boolean;
   currentTime: number;
   duration: number;
   playbackRate: number;

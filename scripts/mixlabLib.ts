@@ -16,6 +16,7 @@ import { createOfflineMix } from '../src/audio/engine/offlineMix';
 import { createStretchNode } from '../src/audio/engine/stretch';
 import { encodeWav } from '../src/audio/engine/wav';
 import { summarizeTransition, type TransitionChecks, type TransitionMetrics } from '../src/audio/mix/metrics';
+import { holdRate } from '../src/audio/mix/tempoPlan';
 import { planTransition, type PlanPolicy, type TransitionPlan } from '../src/audio/mix/planner';
 import type { MixStyle } from '../src/audio/mix/mixPoints';
 import { renderWithRunner, TransitionRunner } from '../src/audio/mix/runner';
@@ -62,6 +63,8 @@ export interface RenderOptions {
   policy?: Partial<PlanPolicy>;
   /** 'blend' (default) or 'loop' (see MixStyle). */
   style?: MixStyle;
+  /** Renders what Mix now does when pressed with this much of the outgoing track left, s. */
+  secondsLeft?: number;
   /** Writes the rendered master here. */
   wavPath?: string;
 }
@@ -78,6 +81,9 @@ export interface PairReport {
   /** The beat clocks disagreed and the incoming deck wasn't beat-locked. */
   lockAbandoned: boolean;
   seconds: number;
+  /** See loudnessSwing. */
+  loudnessDipLu?: number;
+  loudnessRiseLu?: number;
   masterPeakDb: number;
   beatAlignmentMs?: { beats: number; mean: number; median: number; p95: number; max: number };
   /** The hits as heard (1–5 kHz attacks), the alignment a listener judges. */
@@ -106,25 +112,29 @@ export interface RenderResult {
  */
 export async function renderTransition(outgoing: LoadedTrack, incoming: LoadedTrack, options: RenderOptions = {}): Promise<RenderResult> {
   const clockOut = trackClock(outgoing.analysis);
-  const { policy, style } = options;
-  const draft = planTransition({
-    outgoing: { analysis: outgoing.analysis, trackTime: 0, rate: 1, semitones: 0 },
-    incoming: { analysis: incoming.analysis },
-    style,
-    policy,
-  });
-  const startTrackTime = Math.max(0, clockOut.timeOf((draft.outgoingRampStartBar - RUN_IN_BARS) * 4));
-  const plan = planTransition({
-    outgoing: { analysis: outgoing.analysis, trackTime: startTrackTime, rate: 1, semitones: 0 },
-    incoming: { analysis: incoming.analysis },
-    style,
-    policy,
-  });
+  const { policy, style, secondsLeft } = options;
+  const timing = secondsLeft === undefined ? 'end' : 'now';
+  const rate = (policy?.holdBpm && holdRate(outgoing.analysis.bpm, policy.holdBpm)) || 1;
+  const planFrom = (trackTime: number) =>
+    planTransition({
+      outgoing: { analysis: outgoing.analysis, trackTime, rate, semitones: 0 },
+      incoming: { analysis: incoming.analysis },
+      timing,
+      style,
+      policy,
+    });
+  const startTrackTime = Math.max(
+    0,
+    secondsLeft === undefined
+      ? clockOut.timeOf((planFrom(0).outgoingRampStartBar - RUN_IN_BARS) * 4)
+      : outgoing.buffer.duration - secondsLeft,
+  );
+  const plan = planFrom(startTrackTime);
 
   // Long enough for the run-in, the overlap and the incoming ramp, generously estimated.
   const outgoingSeconds = clockOut.timeOf((plan.outgoingStartBar + plan.overlapBars) * 4) - startTrackTime;
   const rampSeconds = (plan.tempo.incomingRampBars * 4 * 60) / incoming.analysis.bpm;
-  const seconds = Math.ceil(outgoingSeconds / Math.min(1, plan.tempo.outgoingRate) + rampSeconds + TAIL_SECONDS);
+  const seconds = Math.ceil(outgoingSeconds / Math.min(1, rate, plan.tempo.outgoingRate) + rampSeconds + TAIL_SECONDS);
 
   // Channels: 0/1 master, 2/3 incoming/outgoing before the EQ, 4/5 after their faders.
   const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 6, length: seconds * SAMPLE_RATE, sampleRate: SAMPLE_RATE });
@@ -146,6 +156,7 @@ export async function renderTransition(outgoing: LoadedTrack, incoming: LoadedTr
     mix.graph.decks[id].input.gain.value = Math.pow(10, loudnessTrimDb(track.analysis.loudness.integratedLufs) / 20);
   }
   mix.decks.A.setKeyLock(true);
+  mix.decks.A.setRate(rate);
   mix.decks.A.seek(startTrackTime);
   mix.decks.A.play(0);
 
@@ -220,6 +231,11 @@ export async function renderTransition(outgoing: LoadedTrack, incoming: LoadedTr
   }
   report.lowBandCollisions = metrics.unexpectedCollisionBeats;
   report.loudnessDeviationLu = round(metrics.loudnessDeviationLu);
+  const swing = loudnessSwing(metrics.loudness, times.incomingStart, times.overlapEnd);
+  if (swing) {
+    report.loudnessDipLu = round(swing.dip, 1);
+    report.loudnessRiseLu = round(swing.rise, 1);
+  }
   if (plan.balance) {
     report.balance = { templateExcessDb: plan.balance.templateExcessDb, balancedExcessDb: plan.balance.balancedExcessDb };
   }
@@ -234,6 +250,26 @@ export async function renderTransition(outgoing: LoadedTrack, incoming: LoadedTr
   report.checks = metrics.checks;
   report.pass = metrics.pass;
   return { plan, report, metrics, times };
+}
+
+/** Seconds on either side of the overlap that say how loud each track is by itself. */
+const ALONE_SECONDS = 8;
+
+/**
+ * How far the mix falls below the quieter of the two tracks around it, and rises above the
+ * louder one (short-term loudness, LU): what a listener notices as a hole or a pile-up. The
+ * tracks' own ups and downs inside the overlap count too, so read it next to the band forecast.
+ */
+function loudnessSwing(loudness: { times: ArrayLike<number>; lufs: ArrayLike<number> }, start: number, end: number): { dip: number; rise: number } | null {
+  const within = (from: number, to: number) =>
+    Array.from(loudness.lufs).filter((lufs, i) => loudness.times[i] >= from && loudness.times[i] <= to && Number.isFinite(lufs));
+  const mean = (values: number[]) => values.reduce((sum, v) => sum + v, 0) / values.length;
+  const before = within(start - ALONE_SECONDS, start);
+  const after = within(end + 1, end + 1 + ALONE_SECONDS);
+  const mix = within(start + 1.5, end - 1.5);
+  if (before.length === 0 || after.length === 0 || mix.length === 0) return null;
+  const alone = [mean(before), mean(after)];
+  return { dip: Math.max(0, Math.min(...alone) - Math.min(...mix)), rise: Math.max(0, Math.max(...mix) - Math.max(...alone)) };
 }
 
 /** The forecast and measured band rows, collision detail and loudness curve, for a close look. */

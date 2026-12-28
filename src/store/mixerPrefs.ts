@@ -2,14 +2,29 @@ import { type CrossfaderSettings, CROSSFADER_CURVES, DEFAULT_CROSSFADER } from '
 import { SYNC_MODES, type SyncMode } from '@/audio/engine/sync';
 import { MIX_STYLES, type MixStyle } from '@/audio/mix/mixPoints';
 
-/** Mixer preferences that outlive a session: the crossfader law, what SYNC lines up, how automix mixes. */
+/** The tempo the user holds the set at: every track plays at `bpm` while `on`. */
+export interface TempoHold {
+  on: boolean;
+  bpm: number;
+}
+
+export const HOLD_BPM_RANGE = { min: 60, max: 200 } as const;
+
+/** A held tempo within the range, to a tenth of a BPM; null when it isn't a number. */
+export function clampHoldBpm(bpm: unknown): number | null {
+  if (typeof bpm !== 'number' || !Number.isFinite(bpm)) return null;
+  return Math.round(Math.min(HOLD_BPM_RANGE.max, Math.max(HOLD_BPM_RANGE.min, bpm)) * 10) / 10;
+}
+
+/** Mixer preferences that outlive a session: the crossfader law, what SYNC lines up, how automix mixes, the held tempo. */
 export interface MixerPrefs {
   crossfader: CrossfaderSettings;
   syncMode: SyncMode;
   mixStyle: MixStyle;
+  hold: TempoHold;
 }
 
-export const DEFAULT_MIXER_PREFS: MixerPrefs = { crossfader: { ...DEFAULT_CROSSFADER }, syncMode: 'beat', mixStyle: 'blend' };
+export const DEFAULT_MIXER_PREFS: MixerPrefs = { crossfader: { ...DEFAULT_CROSSFADER }, syncMode: 'beat', mixStyle: 'blend', hold: { on: false, bpm: 130 } };
 
 const STORAGE_KEY = 'djmix.mixerPrefs';
 
@@ -40,5 +55,6 @@ function sanitize(value: unknown): MixerPrefs {
     crossfader: { curve, reverse: v.crossfader?.reverse === true },
     syncMode: SYNC_MODES.some((m) => m.mode === v.syncMode) ? (v.syncMode as SyncMode) : DEFAULT_MIXER_PREFS.syncMode,
     mixStyle: MIX_STYLES.some((m) => m.style === v.mixStyle) ? (v.mixStyle as MixStyle) : DEFAULT_MIXER_PREFS.mixStyle,
+    hold: { on: v.hold?.on === true, bpm: clampHoldBpm(v.hold?.bpm) ?? DEFAULT_MIXER_PREFS.hold.bpm },
   };
 }

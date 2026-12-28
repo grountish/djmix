@@ -23,6 +23,11 @@ export interface SequencerOptions {
   /** Both keys need this confidence before a shift: shifting on a misread key creates a clash. */
   minKeyShiftConfidence: number;
   tempoPolicy: TempoPolicy;
+  /**
+   * Tempo the set is held at, BPM. Tracks are then judged by how far that takes them from their
+   * own tempo, and the direction plays no part.
+   */
+  holdBpm: number | null;
 }
 
 export const DEFAULT_SEQUENCER_OPTIONS: SequencerOptions = {
@@ -30,6 +35,7 @@ export const DEFAULT_SEQUENCER_OPTIONS: SequencerOptions = {
   allowKeyShift: false,
   minKeyShiftConfidence: MIN_KEY_SHIFT_CONFIDENCE,
   tempoPolicy: DEFAULT_TEMPO_POLICY,
+  holdBpm: null,
 };
 
 export interface TransitionScore {
@@ -277,9 +283,9 @@ function scoreTransition(
   options: SequencerOptions,
   fromKeyShift: number,
 ): TransitionScore {
-  const plan = planTempo(from.bpm, 1, to.bpm, options.tempoPolicy);
+  const plan = planTempo(from.bpm, 1, to.bpm, options.tempoPolicy, options.holdBpm);
   const tempo = tempoFit(plan, options.tempoPolicy);
-  const direction = directionFit(Math.log(to.bpm / from.bpm), options.direction);
+  const direction = options.holdBpm ? 1 : directionFit(Math.log(to.bpm / from.bpm), options.direction);
   const { harmonic, keyShift } = harmonicFit(from, fromKeyShift, to, options);
   const energy = energyFit(from.energy, to.energy, options.direction);
   return {
@@ -353,7 +359,8 @@ function prune(candidates: BeamNode[], width: number): BeamNode[] {
 }
 
 function resolveOptions(options: Partial<SequencerOptions>): SequencerOptions {
-  return { ...DEFAULT_SEQUENCER_OPTIONS, ...options };
+  const resolved = { ...DEFAULT_SEQUENCER_OPTIONS, ...options };
+  return resolved.holdBpm ? { ...resolved, direction: 'any' } : resolved;
 }
 
 function compareIds(a: string, b: string): number {

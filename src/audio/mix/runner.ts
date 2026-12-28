@@ -1,7 +1,8 @@
 import type { BeatClock } from '../analysis/beatClock';
 import { FILTER_HIGHPASS_MIN_HZ, filterKnobToCutoffs, settleHighpass } from '../engine/curves';
 import type { DeckPlayer } from '../engine/deckPlayer';
-import { type DeckId, type MixGraph, setCrossfaderPosition, setParamSmooth } from '../engine/mixGraph';
+import { scheduleEchoOut, setFx } from '../engine/fx';
+import { type DeckId, getChannelFx, type MixGraph, setCrossfaderPosition, setParamSmooth } from '../engine/mixGraph';
 import { STRETCH_LEAD } from '../engine/stretch';
 import { loopedTrackBar } from './mixPoints';
 import type { TransitionPlan } from './planner';
@@ -33,6 +34,11 @@ const CURVE_POINTS = 48;
 const RATE_EPSILON = 1e-7;
 /** Time constant for putting a stopped deck's controls back to neutral. */
 const PARAM_RESET_SMOOTHING = 0.01;
+/** The outgoing deck's controls are eased to where the blend starts from over this long… */
+const OPENING_SECONDS = 0.5;
+/** …clear of the first automated move by this much (a curve can't start inside a ramp). */
+const OPENING_MARGIN = 0.02;
+const OPENING_TOLERANCE = 0.01;
 /**
  * Beat-lock rates further than this from the planned incoming rate mean a beat clock is wrong
  * (beats miscounted); the incoming deck then holds the planned rate instead of chasing them.
@@ -50,7 +56,7 @@ export class TransitionRunner {
   incomingStart = 0;
   /** Clock time the outgoing track is gone (overlap end). */
   overlapEnd = 0;
-  /** Clock time the incoming track is back at its own tempo. */
+  /** Clock time the incoming track is at the tempo it stays at (its own, or the held one). */
   finishTime = 0;
   finished = false;
   /** The beat clocks disagreed beyond MAX_LOCK_DEVIATION, so the incoming deck wasn't beat-locked. */
@@ -59,7 +65,11 @@ export class TransitionRunner {
   private readonly queues: Record<LaneTarget, Command[]> = { outgoing: [], incoming: [] };
   private readonly pendingUntil: Record<LaneTarget, number> = { outgoing: -Infinity, incoming: -Infinity };
   private readonly outgoingBeats = new Map<number, number>();
+  /** Rate the outgoing deck plays each of those beats at. */
+  private readonly outgoingRates = new Map<number, number>();
   private automated: AudioParam[] = [];
+  /** Effect parameters of the outgoing channel's echo-out (a cut only). */
+  private echoOut: AudioParam[] = [];
   private startBeat = 0;
 
   constructor(
@@ -95,6 +105,10 @@ export class TransitionRunner {
 
     setCrossfaderPosition(this.graph, 0);
     for (const lane of this.plan.lanes) this.scheduleLane(lane, startBeat);
+    if (this.plan.kind === 'cut') {
+      const beat = this.outgoingBeats.get(startBeat + 1)! - this.incomingStart;
+      this.echoOut = scheduleEchoOut(getChannelFx(this.graph, this.outgoing.id), this.incomingStart, 60 / beat);
+    }
   }
 
   /** Whether the incoming deck is audible yet. */
@@ -159,6 +173,10 @@ export class TransitionRunner {
   cancel(): void {
     const now = this.ctx.currentTime;
     for (const param of this.automated) param.cancelAndHoldAtTime(now);
+    if (this.echoOut.length > 0) {
+      const fx = getChannelFx(this.graph, this.outgoing.id);
+      setFx(fx, fx.settings);
+    }
     this.queues.outgoing = [];
     this.queues.incoming = [];
     this.finished = true;
@@ -184,19 +202,23 @@ export class TransitionRunner {
     const loopEndBeat = loop ? (loop.startBar + loop.bars) * 4 : Infinity;
     const wrapsAt = (beat: number) => beat >= loopEndBeat && (beat - loopEndBeat) % (loop!.bars * 4) === 0;
     const rampStart = this.plan.outgoingRampStartBar * 4;
+    const rampBeats = this.plan.tempo.outgoingRampBars * 4;
     const from = anchor.rate;
     const to = this.plan.tempo.outgoingRate;
     const rateFor = (beat: number) => {
       if (beat < rampStart) return from;
-      if (beat >= startBeat || startBeat === rampStart) return to;
-      return from * Math.pow(to / from, (beat - rampStart + 1) / (startBeat - rampStart));
+      if (beat - rampStart + 1 >= rampBeats) return to;
+      return from * Math.pow(to / from, (beat - rampStart + 1) / rampBeats);
     };
 
-    let beat = Math.floor(clock.beatAt(anchor.trackTime)) + 1;
+    // From the beat ahead of the deck, or the overlap's first if that is sooner still (a start
+    // asked for too late to be on time): never a start without a time.
+    let beat = Math.min(Math.floor(clock.beatAt(anchor.trackTime)) + 1, startBeat);
     let time = anchor.ctxTime + (clock.timeOf(beat) - anchor.trackTime) / from;
     let rate = from;
     for (; beat <= endBeat + 1; beat++) {
       this.outgoingBeats.set(beat, time);
+      this.outgoingRates.set(beat, rateFor(beat));
       const next = rateFor(beat);
       const playing = trackBeat(beat);
       if (beat < endBeat && wrapsAt(beat)) {
@@ -211,7 +233,7 @@ export class TransitionRunner {
   }
 
   /**
-   * Cues the incoming deck, locks it beat for beat, then eases it back to its own tempo. With an
+   * Cues the incoming deck, locks it beat for beat, then eases it to the tempo it stays at. With an
    * intro loop its beats run along the looped timeline: each time it reaches the loop's end
    * while repeats are left, the deck is sent back to the loop's start (a 'jump').
    */
@@ -220,7 +242,10 @@ export class TransitionRunner {
     const loop = this.plan.incomingLoop;
     const firstBeat = this.plan.incomingStartBar * 4;
     const overlapBeats = endBeat - startBeat;
-    const planned = this.plan.tempo.incomingRate;
+    const { incomingRate, incomingFinalRate, outgoingRate } = this.plan.tempo;
+    // The incoming track's rate at the outgoing track's tempo on overlap beat j: the planned one,
+    // or on its way there while the outgoing ramp runs on into the overlap.
+    const planned = (j: number) => incomingRate * ((this.outgoingRates.get(startBeat + j) ?? outgoingRate) / outgoingRate);
     // Track beat playing at overlap beat j, and how long it lasts in track time.
     const trackBeat = (j: number) => loopedTrackBar(loop, (firstBeat + j) / 4) * 4;
     const beatLength = (j: number) => clock.timeOf(trackBeat(j) + 1) - clock.timeOf(trackBeat(j));
@@ -228,11 +253,11 @@ export class TransitionRunner {
     const lockRate = (j: number) =>
       beatLength(j) / (this.outgoingBeats.get(startBeat + j + 1)! - this.outgoingBeats.get(startBeat + j)!);
     this.lockAbandoned = Array.from({ length: overlapBeats }, (_, j) => lockRate(j)).some(
-      (rate) => Math.abs(rate / planned - 1) > MAX_LOCK_DEVIATION,
+      (rate, j) => Math.abs(rate / planned(j) - 1) > MAX_LOCK_DEVIATION,
     );
-    const beatRate = (j: number) => (this.lockAbandoned ? planned : lockRate(j));
+    const beatRate = (j: number) => (this.lockAbandoned ? planned(j) : lockRate(j));
 
-    let rate = overlapBeats > 0 ? beatRate(0) : planned;
+    let rate = overlapBeats > 0 ? beatRate(0) : incomingRate;
     player.pause();
     player.setKeyLock(true);
     player.setSemitones(this.plan.incomingSemitones);
@@ -253,16 +278,19 @@ export class TransitionRunner {
       }
     }
 
-    // After the overlap the incoming track leads (its loop is over by the swap); ease it back
-    // to its own tempo.
+    // After the overlap the incoming track leads (its loop is over by the swap); ease it to its
+    // own tempo, or leave it exactly on the held one (the lock's last beat may be a hair off).
     const rampBeats = this.plan.tempo.incomingRampBars * 4;
     let j = overlapBeats;
     let time = this.overlapEnd;
     const from = rate;
     for (let n = 0; n < rampBeats; n++, j++) {
-      rate = from * Math.pow(1 / from, (n + 1) / rampBeats);
+      rate = from * Math.pow(incomingFinalRate / from, (n + 1) / rampBeats);
       this.queues.incoming.push({ at: time, kind: 'rate', rate });
       time += beatLength(j) / rate;
+    }
+    if (rampBeats === 0 && Math.abs(rate - incomingFinalRate) > RATE_EPSILON) {
+      this.queues.incoming.push({ at: time, kind: 'rate', rate: incomingFinalRate });
     }
     this.finishTime = time;
   }
@@ -309,6 +337,22 @@ export class TransitionRunner {
     return a + (b - a) * (beat - below);
   }
 
+  /**
+   * The blend is planned from an outgoing deck with its controls at neutral. One that starts
+   * elsewhere (a mix stopped half-way, a bass cut by hand) is eased there right away, instead of
+   * jumping when its first automated move (at `firstMove`) comes.
+   */
+  private easeToOpening(param: AudioParam, opening: number, now: number, firstMove: number): void {
+    const from = param.value;
+    // A high-pass already open stays put: easing it up from 0 Hz thumps (see FILTER_HIGHPASS_MIN_HZ).
+    if (from <= FILTER_HIGHPASS_MIN_HZ && opening > 1 && opening <= FILTER_HIGHPASS_MIN_HZ) return;
+    if (Math.abs(from - opening) <= OPENING_TOLERANCE * Math.max(1, opening)) return;
+    const done = Math.min(now + OPENING_SECONDS, firstMove - OPENING_MARGIN);
+    if (done <= now) return;
+    param.setValueAtTime(from, now);
+    param.linearRampToValueAtTime(opening, done);
+  }
+
   private scheduleLane(lane: Lane, startBeat: number): void {
     const deck = this.graph.decks[this.deckFor(lane.target).id];
     const targets: { param: AudioParam; value: (v: number) => number }[] =
@@ -334,6 +378,7 @@ export class TransitionRunner {
       param.cancelAndHoldAtTime(now);
       // The incoming deck is silent until it starts, so its lanes take their opening value now.
       if (lane.target === 'incoming') param.setValueAtTime(value(lane.points[0].value), now);
+      else this.easeToOpening(param, value(lane.points[0].value), now, this.barTime(lane.points[0].bar, startBeat));
 
       for (let i = 1; i < lane.points.length; i++) {
         const from = lane.points[i - 1];

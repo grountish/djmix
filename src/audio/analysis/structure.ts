@@ -15,6 +15,16 @@ const BASS_PRESENT_DB = 8;
 const KICK_BEAT_RATIO = 3;
 /** …and reach this share of the track's typical kick, so near-silence doesn't count. */
 const KICK_LEVEL_RATIO = 0.1;
+/**
+ * A track whose loud bars mostly fail that test has a broken beat: kicks off the beats, claps in
+ * between. Its beat is then the drum pattern its loud bars share, compared in sixteenths.
+ */
+const STEADY_KICK_SHARE = 0.6;
+const GROOVE_STEPS = 16;
+/** A bar carries the pattern when its low-band hits correlate with it by this much… */
+const GROOVE_MATCH = 0.5;
+/** …and add up to this share of what the track's strong bars have. */
+const GROOVE_LEVEL = 0.6;
 /** A bar is "loud" within this of the track's loud bars. */
 const LOUD_DB = 6;
 /**
@@ -39,6 +49,8 @@ interface BarFeatures {
   kick: number[];
   /** Beat kick flux relative to the bar's average kick flux. */
   kickRatio: number[];
+  /** Strongest low-band onset around each sixteenth of the bar. */
+  groove: Float64Array[];
   chroma: Float64Array[];
 }
 
@@ -89,7 +101,7 @@ export function measureBars(
   barCount: number,
 ): BarFeatures {
   const energies: BarEnergies = { lowDb: [], midDb: [], highDb: [], bassDb: [] };
-  const features: BarFeatures = { energies, totalDb: [], fluxDb: [], kick: [], kickRatio: [], chroma: [] };
+  const features: BarFeatures = { energies, totalDb: [], fluxDb: [], kick: [], kickRatio: [], groove: [], chroma: [] };
 
   for (let b = 0; b < barCount; b++) {
     const firstBeat = downbeat + b * BEATS_PER_BAR;
@@ -130,6 +142,14 @@ export function measureBars(
       kickSum += peak;
     }
 
+    const groove = new Float64Array(GROOVE_STEPS);
+    const stepBeats = BEATS_PER_BAR / GROOVE_STEPS;
+    for (let step = 0; step < GROOVE_STEPS; step++) {
+      const from = Math.max(0, frameAt(spectral, clock.timeOf(firstBeat + (step - 0.5) * stepBeats)));
+      const to = Math.max(from + 1, frameAt(spectral, clock.timeOf(firstBeat + (step + 0.5) * stepBeats)));
+      for (let f = from; f < to && f < spectral.frames; f++) groove[step] = Math.max(groove[step], spectral.fluxLow[f]);
+    }
+
     energies.lowDb.push(round1(powerToDb(low / frames)));
     energies.midDb.push(round1(powerToDb(mid / frames)));
     energies.highDb.push(round1(powerToDb(high / frames)));
@@ -138,6 +158,7 @@ export function measureBars(
     features.fluxDb.push(Math.log1p(flux / frames));
     features.kick.push(kickSum / BEATS_PER_BAR);
     features.kickRatio.push(kickSum / BEATS_PER_BAR / (kickFlux / frames + 1e-9));
+    features.groove.push(groove);
     features.chroma.push(vector);
   }
   return features;
@@ -147,11 +168,37 @@ export function classifyBars(features: BarFeatures): BlockState[] {
   const loudRef = percentile(features.totalDb, 90);
   const bassRef = percentile(features.energies.bassDb, 90);
   const kickRef = percentile(features.kick, 90) || 1;
-  return features.totalDb.map((totalDb, bar) => ({
-    kick: features.kickRatio[bar] >= KICK_BEAT_RATIO && features.kick[bar] >= KICK_LEVEL_RATIO * kickRef,
+  const loud = features.totalDb.map((db) => db >= loudRef - LOUD_DB);
+  const steady = features.kick.map((kick, bar) => features.kickRatio[bar] >= KICK_BEAT_RATIO && kick >= KICK_LEVEL_RATIO * kickRef);
+  const loudBars = loud.filter(Boolean).length;
+  const steadyTrack = loud.filter((isLoud, bar) => isLoud && steady[bar]).length >= STEADY_KICK_SHARE * loudBars;
+  const broken = steadyTrack ? null : brokenBeatBars(features.groove, loud);
+  return loud.map((isLoud, bar) => ({
+    kick: steady[bar] || (broken?.[bar] ?? false),
     bass: features.energies.bassDb[bar] >= bassRef - BASS_PRESENT_DB,
-    loud: totalDb >= loudRef - LOUD_DB,
+    loud: isLoud,
   }));
+}
+
+/**
+ * Bars that carry the track's own drum pattern: the average of its loud bars, of the odd and the
+ * even ones apart (two-bar patterns are common). A bassline without the drums has other hits and
+ * fewer of them; a breakdown has hardly any.
+ */
+function brokenBeatBars(groove: Float64Array[], loud: boolean[]): boolean[] {
+  const total = groove.map((steps) => steps.reduce((a, b) => a + b, 0));
+  const strong = percentile(total.filter((_, bar) => loud[bar]), 75);
+  if (!(strong > 0)) return groove.map(() => false);
+  const patterns = [0, 1].map((parity) => {
+    const sum = new Float64Array(GROOVE_STEPS);
+    groove.forEach((steps, bar) => {
+      if (loud[bar] && bar % 2 === parity && total[bar] >= GROOVE_LEVEL * strong) steps.forEach((v, step) => (sum[step] += v));
+    });
+    return sum;
+  });
+  return groove.map(
+    (steps, bar) => total[bar] >= GROOVE_LEVEL * strong && patterns.some((pattern) => correlation(steps, pattern) >= GROOVE_MATCH),
+  );
 }
 
 /** Change between the bars before and after each bar line, over several context lengths. */
@@ -321,6 +368,15 @@ function average(values: number[], from: number, to: number): number {
   return sum / Math.max(1, to - from);
 }
 
+/** Pearson correlation; 0 when either side is flat. */
+function correlation(a: Float64Array, b: Float64Array): number {
+  const centred = (v: Float64Array) => {
+    const mean = v.reduce((x, y) => x + y, 0) / v.length;
+    return v.map((x) => x - mean);
+  };
+  return cosine(centred(a), centred(b));
+}
+
 function sumChroma(vectors: Float64Array[], from: number, to: number): Float64Array {
   const sum = new Float64Array(12);
   for (let i = from; i < to; i++) for (let pc = 0; pc < 12; pc++) sum[pc] += vectors[i][pc];
@@ -331,7 +387,7 @@ function cosine(a: Float64Array, b: Float64Array): number {
   let dot = 0;
   let na = 0;
   let nb = 0;
-  for (let i = 0; i < 12; i++) {
+  for (let i = 0; i < a.length; i++) {
     dot += a[i] * b[i];
     na += a[i] * a[i];
     nb += b[i] * b[i];

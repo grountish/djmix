@@ -37,9 +37,9 @@ describe('chooseMixPoints', () => {
     expect(points).toEqual({ overlapBars: 32, outgoingStartBar: 144, incomingStartBar: 0, bassSwapBar: 16 });
   });
 
-  it('mixes at the next reachable 16-bar entry for Mix now', () => {
+  it('mixes at the next phrase line for Mix now', () => {
     const points = chooseMixPoints({ ...input, timing: 'now' });
-    // Bar 25 is the earliest reachable; the next entry is bar 32.
+    // Bar 25 is the earliest reachable; the next line is bar 32.
     expect(points.outgoingStartBar).toBe(32);
     expect(points.overlapBars).toBe(32);
     // The 16-bar intro is shorter than the overlap: start at its top, swap the bass on its drop.
@@ -47,9 +47,9 @@ describe('chooseMixPoints', () => {
     expect(points.bassSwapBar).toBe(16);
   });
 
-  it('prefers a section start when it comes before the next lattice line', () => {
-    const points = chooseMixPoints({ ...input, timing: 'now', outgoing: { ...input.outgoing, currentBar: 70 } });
-    expect(points.outgoingStartBar).toBe(80);
+  it('Mix now takes an 8-bar line that is no 16-bar one', () => {
+    const points = chooseMixPoints({ ...input, timing: 'now', outgoing: { ...input.outgoing, currentBar: 32 } });
+    expect(points.outgoingStartBar).toBe(40);
   });
 
   it('shortens the overlap near the end rather than skipping the mix', () => {
@@ -260,6 +260,60 @@ describe('chooseMixPoints', () => {
       const points = chooseMixPoints({ ...input, timing: 'now', outgoing: { ...input.outgoing, currentBar: 158 } });
       expect(points.overlapBars).toBeGreaterThanOrEqual(16);
       expect(points.outgoingLoop).toEqual({ startBar: 168, bars: 8 });
+    });
+
+    describe('Mix now close to the end', () => {
+      const late = (currentBar: number, outgoing: object = {}) =>
+        chooseMixPoints({ ...input, timing: 'now', leadBars: 0.3, outgoing: { ...input.outgoing, currentBar, ...outgoing } });
+
+      it('goes back to an earlier phrase from the end of the track', () => {
+        const points = late(171);
+        expect(points.outgoingStartBar).toBe(176);
+        expect(points.overlapBars).toBeGreaterThanOrEqual(16);
+        const loop = points.outgoingLoop!;
+        expect(loop.startBar + loop.bars).toBe(176);
+        // The incoming enters on the jump, so both phrase grids start over together.
+        expect(loop.startBar % 8).toBe(0);
+      });
+
+      it('jumps from the next bar when no phrase line is left', () => {
+        // 179 bars: the last line is 176 and the track stops 3 bars after it.
+        const outgoing = { phrases: phrases(['intro', 16], ['drop', 64], ['breakdown', 16], ['drop', 64], ['outro', 19]), barCount: 179 };
+        expect(late(176.4, outgoing).outgoingStartBar).toBe(177);
+        const last = late(178.1, outgoing);
+        expect(last.outgoingStartBar).toBe(179);
+        expect(last.overlapBars).toBeGreaterThanOrEqual(8);
+        // The replayed phrase starts on its line as the incoming track enters.
+        expect(loopedTrackBar(last.outgoingLoop, last.outgoingStartBar) % 8).toBe(0);
+      });
+
+      it("doesn't bring a faded outro back at full level", () => {
+        // The last 16 bars fade to 15 dB below the rest: the phrase replayed is one of theirs.
+        const levelDb = Array.from({ length: 176 }, (_, bar) => (bar < 160 ? -8 : -23));
+        const loop = late(171, { levelDb }).outgoingLoop!;
+        expect(loop.startBar).toBeGreaterThanOrEqual(160);
+      });
+
+      it('jumps back before the silence a file ends on, not after it', () => {
+        const levelDb = Array.from({ length: 176 }, (_, bar) => (bar < 173 ? -8 : -60));
+        const points = late(170.5, { levelDb });
+        expect(points.outgoingStartBar).toBeLessThanOrEqual(173);
+        expect(points.outgoingLoop!.startBar + points.outgoingLoop!.bars).toBe(points.outgoingStartBar);
+      });
+
+      it('still blends out of a fade: jumps back at the next bar', () => {
+        const levelDb = Array.from({ length: 176 }, (_, bar) => (bar < 168 ? -8 : -8 - 3 * (bar - 167)));
+        const points = late(174.2, { levelDb });
+        expect(points.overlapBars).toBeGreaterThanOrEqual(8);
+        expect(points.outgoingStartBar).toBe(175);
+      });
+
+      it('starts the next track at once when the outgoing one has gone silent', () => {
+        const levelDb = Array.from({ length: 176 }, (_, bar) => (bar < 160 ? -8 : -60));
+        const points = late(170.1, { levelDb });
+        expect(points).toMatchObject({ overlapBars: 0, outgoingStartBar: 170.5 });
+        expect(points.outgoingLoop).toBeUndefined();
+      });
     });
 
     it('only loops phrases with a kick, still ahead of the deck', () => {

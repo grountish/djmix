@@ -4,6 +4,10 @@
  *
  *   npm run mixset -- <folder|file...> [--order folder|smart] [--out mixset-out] [--limit N]
  *                     [--no-balance] [--wav] [--pairs "a>b;c>d"] [--style blend|loop]
+ *                     [--now SECONDS] [--hold BPM]
+ *
+ * By default each pair is mixed as Auto does, where the outgoing track runs out. `--now 10`
+ * renders Mix now pressed with 10 s of it left; `--hold 130` holds the set at 130 BPM.
  *
  * Analyses are cached in <out>/analysis-cache.json keyed by file, size and analyser version.
  * Writes <out>/report.json and <out>/report.md and prints the table. A row is flagged when
@@ -20,6 +24,8 @@ import { loadTrack, type LoadedTrack, type PairReport, renderTransition } from '
 const AUDIO_EXTENSIONS = new Set(['.mp3', '.wav', '.flac', '.ogg', '.m4a', '.aac', '.aiff', '.aif']);
 /** Grid-based (median) and grid-free offsets further apart than this disagree. */
 const TIMING_DISAGREEMENT_MS = 8;
+/** A mix this much quieter or louder than both of its tracks gets a listen. */
+const LOUDNESS_SWING_LU = 4;
 
 function collectFiles(paths: string[]): string[] {
   return paths.flatMap((path) => {
@@ -89,6 +95,8 @@ export function flagsFor(report: PairReport): string[] {
     if (report.forecast.measuredHoleDb > 6) flags.push(`hole ${report.forecast.measuredHoleDb.toFixed(1)} dB`);
     if (report.forecast.measuredExcessDb > 3) flags.push(`stack ${report.forecast.measuredExcessDb.toFixed(1)} dB`);
   }
+  if ((report.loudnessDipLu ?? 0) > LOUDNESS_SWING_LU) flags.push(`dip ${report.loudnessDipLu!.toFixed(1)} LU`);
+  if ((report.loudnessRiseLu ?? 0) > LOUDNESS_SWING_LU) flags.push(`rise ${report.loudnessRiseLu!.toFixed(1)} LU`);
   if (report.lowBandCollisions && report.lowBandCollisions.length > 0) flags.push(`collisions ${report.lowBandCollisions.length}`);
   if (report.masterPeakDb > -1) flags.push('peak');
   return flags;
@@ -99,15 +107,15 @@ function cell(value: number | undefined, digits = 1): string {
 }
 
 export function markdownTable(rows: SetRow[]): string {
-  const header = ['#', 'outgoing → incoming', 'kind', 'bars', 'BPM', 'hit p95', 'grid p95', 'phase', 'corr', 'hole', 'stack', 'fc err', 'LU', 'peak', 'flags'];
+  const header = ['#', 'outgoing → incoming', 'kind', 'bars', 'BPM', 'hit p95', 'grid p95', 'phase', 'corr', 'hole', 'stack', 'fc err', 'LU', 'dip', 'rise', 'peak', 'flags'];
   const lines = [`| ${header.join(' | ')} |`, `|${header.map(() => '---').join('|')}|`];
   for (const row of rows) {
     if (row.error) {
-      lines.push(`| ${row.index} | ${row.outgoing} → ${row.incoming} | error | | | | | | | | | | | | ${row.error} |`);
+      lines.push(`| ${row.index} | ${row.outgoing} → ${row.incoming} | error | | | | | | | | | | | | | | ${row.error} |`);
       continue;
     }
     lines.push(
-      `| ${row.index} | ${row.outgoing} → ${row.incoming} | ${row.kind} | ${row.overlapBars} | ${row.meetBpm.toFixed(1)} | ${cell(row.transientMs?.p95)} (${row.transientMs?.beats ?? 0}) | ${cell(row.beatAlignmentMs?.p95)} (${row.beatAlignmentMs?.beats ?? 0}) | ${cell(row.kickPhase?.offsetMs)} | ${cell(row.kickPhase?.correlation, 2)} | ${cell(row.forecast?.measuredHoleDb)} | ${cell(row.forecast?.measuredExcessDb)} | ${cell(row.forecast?.rmsErrorDb)} | ${cell(row.loudnessDeviationLu)} | ${cell(row.masterPeakDb)} | ${row.flags.join(', ')} |`,
+      `| ${row.index} | ${row.outgoing} → ${row.incoming} | ${row.kind} | ${row.overlapBars} | ${row.meetBpm.toFixed(1)} | ${cell(row.transientMs?.p95)} (${row.transientMs?.beats ?? 0}) | ${cell(row.beatAlignmentMs?.p95)} (${row.beatAlignmentMs?.beats ?? 0}) | ${cell(row.kickPhase?.offsetMs)} | ${cell(row.kickPhase?.correlation, 2)} | ${cell(row.forecast?.measuredHoleDb)} | ${cell(row.forecast?.measuredExcessDb)} | ${cell(row.forecast?.rmsErrorDb)} | ${cell(row.loudnessDeviationLu)} | ${cell(row.loudnessDipLu)} | ${cell(row.loudnessRiseLu)} | ${cell(row.masterPeakDb)} | ${row.flags.join(', ')} |`,
     );
   }
   return lines.join('\n');
@@ -116,13 +124,14 @@ export function markdownTable(rows: SetRow[]): string {
 async function main(): Promise<void> {
   const { files: inputs, options } = parseArgs(
     process.argv.slice(2),
-    ['--order', '--out', '--limit', '--pairs', '--style'],
+    ['--order', '--out', '--limit', '--pairs', '--style', '--now', '--hold'],
     ['--no-balance', '--wav'],
   );
   const outDir = (options.get('--out') as string | undefined) ?? 'mixset-out';
   const order = (options.get('--order') as string | undefined) ?? 'folder';
   const limit = options.has('--limit') ? Number(options.get('--limit')) : Infinity;
-  const policy = { balance: !options.has('--no-balance') };
+  const policy = { balance: !options.has('--no-balance'), holdBpm: options.has('--hold') ? Number(options.get('--hold')) : null };
+  const secondsLeft = options.has('--now') ? Number(options.get('--now')) : undefined;
   const style = options.get('--style') === 'loop' ? 'loop' : 'blend';
   const files = collectFiles(inputs);
   if (files.length < 2) throw new Error('mixset needs at least two audio files');
@@ -174,7 +183,7 @@ async function main(): Promise<void> {
       const outgoing = await load(fileA);
       const incoming = await load(fileB);
       const wavPath = options.has('--wav') ? join(outDir, `${String(index + 1).padStart(2, '0')} ${basename(fileA, extname(fileA))} to ${basename(fileB, extname(fileB))}.wav`) : undefined;
-      const { report } = await renderTransition(outgoing, incoming, { policy, style, wavPath });
+      const { report } = await renderTransition(outgoing, incoming, { policy, style, secondsLeft, wavPath });
       rows.push({ ...report, index: index + 1, flags: flagsFor(report) });
     } catch (error) {
       rows.push({

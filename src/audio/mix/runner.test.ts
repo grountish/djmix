@@ -342,6 +342,102 @@ describe('transition runner', () => {
     }
   }, 180000);
 
+  /** Two decks loaded and A playing from `seconds` before its end, with the beat taps of both. */
+  async function lateMix(outgoing: ReturnType<typeof track>, incoming: ReturnType<typeof track>, secondsLeft: number, holdBpm: number | null = null) {
+    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 3, length: 60 * SAMPLE_RATE, sampleRate: SAMPLE_RATE });
+    const master = ctx.createGain();
+    const mix = createOfflineMix(ctx, master, createStretchNode);
+    // Channels: 0/1 = incoming/outgoing before the EQ, 2 = the master.
+    const taps = ctx.createChannelMerger(3);
+    mix.graph.decks.B.input.connect(taps, 0, 0);
+    mix.graph.decks.A.input.connect(taps, 0, 1);
+    master.connect(taps, 0, 2);
+    taps.connect(ctx.destination);
+    for (const [deck, { channels }] of [['A', outgoing], ['B', incoming]] as const) {
+      const buffer = ctx.createBuffer(2, channels[0].length, SAMPLE_RATE);
+      channels.forEach((c, i) => buffer.getChannelData(i).set(c));
+      await mix.decks[deck].load(buffer);
+    }
+    const trackTime = mix.decks.A.duration - secondsLeft;
+    mix.decks.A.setKeyLock(true);
+    mix.decks.A.seek(trackTime);
+    mix.decks.A.play(0);
+    const plan = planTransition({
+      outgoing: { analysis: outgoing.analysis, trackTime, rate: 1, semitones: 0 },
+      incoming: { analysis: incoming.analysis },
+      timing: 'now',
+      policy: { holdBpm },
+    });
+    const runner = new TransitionRunner(
+      ctx,
+      mix.graph,
+      { id: 'A', player: mix.decks.A, clock: trackClock(outgoing.analysis) },
+      { id: 'B', player: mix.decks.B, clock: trackClock(incoming.analysis) },
+      plan,
+    );
+    return { ctx, mix, plan, runner };
+  }
+
+  it('Mix now blends in the last seconds, beat-locked while the tempo ramp still runs', async () => {
+    // 120 into 132 BPM with 5 s left: the outgoing track jumps back at its end, both decks ease
+    // to the meeting tempo during the blend, and their kicks stay together all the way.
+    const sections: SyntheticSection[] = [{ bars: 8, kick: true, hats: true }, { bars: 16, ...FULL }];
+    const { ctx, mix, plan, runner } = await lateMix(track(120, sections), track(132, sections), 5);
+    expect(plan.kind).toBe('blend');
+    expect(plan.outgoingLoop).toBeDefined();
+    expect(plan.outgoingRampStartBar + plan.tempo.outgoingRampBars).toBeGreaterThan(plan.outgoingStartBar);
+    runner.start();
+    expect(runner.lockAbandoned).toBe(false);
+    expect(runner.incomingStart).toBeLessThan(5);
+
+    // The beats get shorter through the first bars of the blend, then hold the meeting tempo.
+    const start = plan.outgoingStartBar * 4;
+    const beat = (n: number) => runner.outgoingBeatTime(start + n)!;
+    const bpmAt = (n: number) => 60 / (beat(n + 1) - beat(n));
+    expect(bpmAt(0)).toBeLessThan(plan.tempo.meetBpm - 2);
+    const last = plan.overlapBars * 4 - 1;
+    expect(bpmAt(last)).toBeCloseTo(plan.tempo.meetBpm, 1);
+
+    const out = await renderWithRunner(ctx, runner, [mix.decks.A, mix.decks.B]);
+    const slice = (channel: number, from: number, to: number) =>
+      out.getChannelData(channel).slice(Math.round(from * SAMPLE_RATE), Math.round(to * SAMPLE_RATE));
+    for (const [from, to] of [[4, 20], [20, 40]]) {
+      const kicks = kickPhaseOffset(slice(0, beat(from), beat(to)), slice(1, beat(from), beat(to)), SAMPLE_RATE, (beat(to) - beat(from)) / (to - from));
+      expect(kicks.correlation).toBeGreaterThan(0.8);
+      expect(Math.abs(kicks.offsetMs)).toBeLessThan(1);
+    }
+  }, 180000);
+
+  it('a held tempo stays after the mix', async () => {
+    const sections: SyntheticSection[] = [{ bars: 8, kick: true, hats: true }, { bars: 16, ...FULL }];
+    const incoming = track(128, sections);
+    const { ctx, mix, plan, runner } = await lateMix(track(124, sections), incoming, 5, 130);
+    expect(plan.tempo.meetBpm).toBe(130);
+    runner.start();
+    await renderWithRunner(ctx, runner, [mix.decks.A, mix.decks.B]);
+    expect(runner.finished).toBe(true);
+    expect(mix.decks.B.currentRate).toBeCloseTo(130 / incoming.analysis.bpm, 9);
+  }, 180000);
+
+  it('hands over with an echo tail when the tempos are too far apart to blend', async () => {
+    const sections: SyntheticSection[] = [{ bars: 8, kick: true, hats: true }, { bars: 16, ...FULL }];
+    const { ctx, mix, plan, runner } = await lateMix(track(120, sections), track(174, sections), 12);
+    expect(plan.kind).toBe('cut');
+    runner.start();
+    // Take the incoming track away, so the master carries what is left of the outgoing one.
+    mix.graph.decks.B.crossfade.gain.value = 0;
+    const out = await renderWithRunner(ctx, runner, [mix.decks.A, mix.decks.B]);
+    const level = (from: number, to: number) => {
+      const samples = out.getChannelData(2).slice(Math.round(from * SAMPLE_RATE), Math.round(to * SAMPLE_RATE));
+      return 10 * Math.log10(samples.reduce((s, v) => s + v * v, 0) / samples.length + 1e-12);
+    };
+    const cut = runner.incomingStart;
+    const before = level(cut - 0.5, cut);
+    expect(level(cut + 0.02, cut + 0.52)).toBeGreaterThan(before - 12);
+    expect(level(cut + 1.5, cut + 2)).toBeLessThan(level(cut + 0.02, cut + 0.52) - 10);
+    expect(level(cut + 5, cut + 6)).toBeLessThan(-80);
+  }, 180000);
+
   it("doesn't chase beat-lock rates when the two beat clocks disagree", async () => {
     // 120 → 123 BPM meeting at 121.5; the incoming clock is either right or miscounts beats
     // as 8/7 of its tempo (the drift tracker's old off-beat slip).
@@ -354,7 +450,7 @@ describe('transition runner', () => {
       mix.decks.A.play(0);
       const plan = {
         kind: 'blend',
-        tempo: { canBlend: true, meetBpm: 121.5, outgoingRate: 121.5 / 120, incomingRate: 121.5 / 123, outgoingRampBars: 0, incomingRampBars: 2 },
+        tempo: { canBlend: true, meetBpm: 121.5, outgoingRate: 121.5 / 120, incomingRate: 121.5 / 123, incomingFinalRate: 1, outgoingRampBars: 0, incomingRampBars: 2 },
         overlapBars: 8,
         outgoingStartBar: 8,
         outgoingRampStartBar: 8,

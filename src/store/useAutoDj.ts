@@ -10,7 +10,7 @@ import {
 import { sequencerTrackFromAnalysis, suggestNext } from '@/audio/mix/sequencer';
 import { trackClock } from '@/audio/mix/trackClock';
 import type { DeckState, Track } from '@/types';
-import { type NextMix, useApp } from './AppContext';
+import { heldBpm, type NextMix, useApp } from './AppContext';
 
 type DeckId = 'A' | 'B';
 
@@ -62,8 +62,14 @@ export function useAutoDj(): void {
     const played = new Set(state.played);
     const bothIdle = !state.deckA.playback.isPlaying && !state.deckB.playback.isPlaying;
     if (bothIdle) {
-      // Only when Auto has just been switched on: a deck the user stops stays stopped.
-      if (!justEnabled) return;
+      // When Auto has just been switched on, or a track ran out before the next one was ready to
+      // mix. A deck the user stops stays stopped.
+      const ranOut = [state.deckA, state.deckB].filter((deck) => deck.playback.ended && deck.track);
+      if (!justEnabled && ranOut.length === 0) return;
+      for (const { track } of ranOut) {
+        if (!played.has(track!.id)) actions.markPlayed(track!.id);
+        played.add(track!.id);
+      }
       const ready = (['A', 'B'] as const).find((id) => {
         const track = (id === 'A' ? state.deckA : state.deckB).track;
         return track && !played.has(track.id) && track.analysis;
@@ -77,7 +83,7 @@ export function useAutoDj(): void {
     const idleTrack = decks.idle.deck.track;
     if (idleTrack && !decks.used.has(idleTrack.id) && effectiveAnalysis(idleTrack)) return;
 
-    const next = pickNext(decks.current.track, state.tracks, state.queue, decks.used, state.automix.direction);
+    const next = pickNext(decks.current.track, state.tracks, state.queue, decks.used, state.automix.direction, heldBpm(state));
     if (!next) {
       const status = 'Auto: nothing left to mix in. Add tracks to the queue or library.';
       if (state.automix.status !== status) actions.setAutomixStatus(status);
@@ -110,7 +116,11 @@ export function useAutoDj(): void {
       const timing = automix.enabled ? 'end' : 'now';
       const chosen = automix.startBar;
       const startBar = chosen && chosen.trackId === decks.current.track.id ? chosen.bar : undefined;
-      const plan = previewTransition(decks.current.id, outgoing, incoming, timing, startBar, automix.style);
+      const plan = previewTransition(decks.current.id, outgoing, incoming, timing, {
+        startBar,
+        style: automix.style,
+        holdBpm: heldBpm(state),
+      });
       if (!plan) return clearNext();
 
       const next: NextMix = {
@@ -160,6 +170,7 @@ function samePlan(a: NextMix | null, b: NextMix): boolean {
       n.plan.outgoingLoop?.startBar ?? -1,
       n.plan.outgoingLoop?.bars ?? 0,
       n.plan.incomingLoop ? `${n.plan.incomingLoop.startBar}/${n.plan.incomingLoop.bars}/${n.plan.incomingLoop.repeats}` : '-',
+      n.plan.tempo.meetBpm.toFixed(1),
       n.plan.warnings.join('|'),
     ].join(',');
   return key(a) === key(b);
@@ -172,6 +183,7 @@ function pickNext(
   queue: string[],
   used: Set<string>,
   direction: 'up' | 'down' | 'any',
+  holdBpm: number | null,
 ): Track | null {
   const byId = new Map(tracks.map((t) => [t.id, t]));
   for (const id of queue) {
@@ -186,7 +198,7 @@ function pickNext(
   const [best] = suggestNext(
     sequencerTrackFromAnalysis(current.id, currentAnalysis),
     candidates.map((t) => sequencerTrackFromAnalysis(t.id, effectiveAnalysis(t)!)),
-    { direction },
+    { direction, holdBpm },
     1,
   );
   return best ? byId.get(best.track.id) ?? null : null;
