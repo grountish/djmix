@@ -10,6 +10,10 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — Mix now near a song's end: no voice over voice — IN PROGRESS (2026-12-29)
+
+`mix/bridge.ts` (+ test), `recorder.ts` / "Flag mix" (its master.wav is empty in the installed app). Please stay off these.
+
 ## Session e197f950 — short, raw mixes in the installed app — DONE `366384d` (2026-12-29)
 
 The user heard 4-bar mixes whatever the MIX type. Cause: the installed app was built from the working copy, with the
