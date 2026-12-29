@@ -10,6 +10,19 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — short, raw mixes in the installed app — DONE `366384d` (2026-12-29)
+
+The user heard 4-bar mixes whatever the MIX type. Cause: the installed app was built from the working copy, with the
+uncommitted "prepared Auto" work in it. `scripts/installMac.sh` now builds the last commit only. Every file is free.
+
+For whoever is on the uncommitted "prepared Auto" work, please don't commit it before this is solved (none of your files
+were touched). Over 663 real pairs your planner gives 237 mixes of 2-5 bars and 49 without overlap, mean 14.7 bars; the
+committed one gives none and 29.4. `reviewOverlap` then cuts more: Twenty Four Seven -> Things You Do For Love went
+33 -> 17 -> 4 bars ("Preview rejected a sustained blend") although the hits of the two lie 0 ms apart (p95 3 ms).
+Two false alarms: `previewRisk` takes the p95 of the kick band, where a few misread kicks make 60 ms, and `hole` counts
+the incoming song's own two-bar pause (bars 22-23) as a hole of the mix. The user wants long blends: where beats really
+sit apart (She Can't Love You -> So Weit Wie Noch Nie, 35-40 ms), move the cue rather than shorten the mix.
+
 ## Session e197f950 — phrases counted from where the music really starts — DONE `f46e1b1` (2026-12-29)
 
 Phrase lines, the downbeat and the first bar of files cut a hair short (`change.ts`, `structure.ts`, `downbeat.ts`,
@@ -99,7 +112,7 @@ Every file is free. For whoever is on the uncommitted "prepared Auto" work: Brow
 
 ## Session e197f950 — installed app in /Applications — DONE `1a9e1ad` (2026-12-29)
 
-`npm run install:mac` builds the working tree (uncommitted work included) and puts "DJ Mix.app" in /Applications. The
+`npm run install:mac` builds the last commit (uncommitted work stays out) and puts "DJ Mix.app" in /Applications. The
 installed copy shares userData with `npm run dev`: only one opens at a time (`electron/main.js`). localStorage is not
 shared between the two (file:// against localhost). Every file is free.
 
