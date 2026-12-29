@@ -10,6 +10,11 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — every track at one loudness (auto gain) — IN PROGRESS (2026-12-29)
+
+`loudnessTrimDb` in `audio/engine/curves.ts` (target −11 → −14 LUFS, boost up to 12 dB) and, in `AppContext.tsx`, the GAIN
+knob back to 0 on a new track (`SET_DECK_TRACK`, `loadToDeck`).
+
 ## Session e197f950 — the mix region: a calmer colour, shown only when a mix is coming — DONE `cf6866a` (2026-12-29)
 
 Ivory (`MIX_RGB` in Waveform.tsx) instead of magenta. `marksFor` in `App.tsx` gives marks only with Auto on or while
