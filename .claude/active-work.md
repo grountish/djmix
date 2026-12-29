@@ -10,6 +10,20 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session 4ff3fd94 — the queue on a phone — DONE `3cccf2d` (2026-12-29)
+
+PHONE in the top bar serves a page on the local network (`electron/phoneRemote.cjs`, `electron/phone/*`); the window
+publishes to it and applies its requests (`usePhoneRemote.ts`, `phoneQueue.ts`). New action `editQueue`: queue edits build
+on the queue as it is by then. `main.js` and `preload.js` changed: the app must restart. Every file is free. No entry on
+the feature-log page: it was removed from the site on 8 Dec.
+
+For whoever is on the uncommitted "prepared Auto" work: two lines of mine in `App.tsx` belong in your commit, the import
+of `canFollow` and `usePhoneRemote(canFollow)` (committed without the argument, as the 6 BPM rule isn't in yet). They mark
+the queued tracks Auto passes over on the phone.
+
+Seen once in five runs of today's code and its variants: `automix.spec.ts` › "no jump in transition 2". For one 50 ms sample
+the incoming deck is playing but still shows its old cue (15.25 s) before the mix's (0.25 s); its fader is at 0. Unowned.
+
 ## Session e197f950 — the mix region on the waveforms, easier to see — DONE `f1fec55` (2026-12-29)
 
 One colour (`MIX_RGB` in Waveform.tsx) for the overlap on both decks; the music strip and the label at the bottom left
