@@ -10,6 +10,10 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — the mix region on the waveforms, easier to see — IN PROGRESS (2026-12-29)
+
+Files: `Waveform.tsx` (`drawMarks` and the overview's drawing of it; not the music strip or the label at the bottom left).
+
 ## Session e197f950 — effects: no flanger/phaser, echo and reverb without lows, new pads — IN PROGRESS (2026-12-29)
 
 Sound part done in `f2f6395` (`fx.ts`, `fxNodes.ts`, `fxEngine.ts` are free). The new look of the pads waits for the
