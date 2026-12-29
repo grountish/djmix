@@ -60,13 +60,30 @@ function spectralColor(low: number, mid: number, high: number): string {
 const WAVE_BG = '#0b0b0f';
 const PLAYHEAD = '#ff5a3c';
 const CUE = '#ffffff';
-const MARK_RGB: Record<MixMarks['role'], string> = { outgoing: '255,139,31', incoming: '95,193,74' };
+/** The next mix, on both decks: a colour no waveform, phrase or deck has. */
+const MIX_RGB = '224,64,251';
+const MIX_INK = '#14061a';
+/** Behind the overview's waveform where the mix is. */
+const MIX_DEEP = '#5b1768';
 const LOOP_RGB = '232,197,71';
 
+/** Room the overview's strips keep above and below the mix block. */
+const OVERVIEW_STRIPS = { top: 4, bottom: 3 };
+
+/** Half the height of the overview's column at `px`: the loudest of the samples it stands for. */
+function overviewHalf(data: number[], px: number, columns: number, centerY: number): number {
+  const from = Math.floor((px / columns) * data.length);
+  const to = Math.max(from + 1, Math.floor(((px + 1) / columns) * data.length));
+  let amplitude = 0;
+  for (let i = from; i < to; i++) amplitude = Math.max(amplitude, data[i] || 0);
+  return amplitude * (centerY - 2) * 0.95;
+}
+
 /**
- * Draws the next mix over a waveform: the overlap as a band, the entry and bass swap as lines
- * (labelled when `labels`), the looped phrase hatched. `x(time)` maps track time to a pixel
- * and may return values outside [0, w].
+ * Draws the next mix over a waveform: where the two tracks overlap, the entry and the bass swap
+ * as lines, the looped phrase hatched. Over the large waveform the overlap is a tint and the
+ * lines are labelled; in the `overview`, a few pixels high, the waveform itself takes the mix's
+ * colour (a tint is lost on it, a loud track fills the whole height). `x(time)` maps track time to a pixel and may return values outside [0, w].
  */
 function drawMarks(
   ctx: CanvasRenderingContext2D,
@@ -75,9 +92,9 @@ function drawMarks(
   x: (time: number) => number,
   w: number,
   h: number,
-  labels: boolean,
+  overview?: number[],
 ): void {
-  const rgb = MARK_RGB[marks.role];
+  const labels = !overview;
   const alpha = marks.live ? 1 : 0.7;
   const barX = (bar: number) => x(clock.timeOf(bar * 4));
   const loopEnd = marks.loop ? marks.loop.startBar + marks.loop.bars : Infinity;
@@ -91,11 +108,23 @@ function drawMarks(
   if (marks.overlapBars > 0 && visible(x0, x1)) {
     const left = Math.max(0, x0);
     const right = Math.min(w, x1);
-    ctx.fillStyle = `rgba(${rgb},${0.2 * alpha})`;
-    ctx.fillRect(left, 0, right - left, h);
-    // A solid strip along the top edge: visible however dense the waveform under it is.
-    ctx.fillStyle = `rgba(${rgb},${0.9 * alpha})`;
-    ctx.fillRect(left, 0, right - left, labels ? 3 : 2);
+    if (overview) {
+      const { top, bottom } = OVERVIEW_STRIPS;
+      ctx.fillStyle = MIX_DEEP;
+      ctx.fillRect(left, top, right - left, h - top - bottom);
+      ctx.fillStyle = `rgb(${MIX_RGB})`;
+      for (let px = Math.ceil(left); px < right; px++) {
+        const half = Math.min(overviewHalf(overview, px, Math.floor(w), h / 2), h / 2 - top);
+        ctx.fillRect(px, h / 2 - half, 1, half * 2);
+      }
+    } else {
+      ctx.fillStyle = `rgba(${MIX_RGB},${0.3 * alpha})`;
+      ctx.fillRect(left, 0, right - left, h);
+      // Solid along both edges: visible however dense the waveform under it is.
+      ctx.fillStyle = `rgb(${MIX_RGB})`;
+      ctx.fillRect(left, 0, right - left, 4);
+      ctx.fillRect(left, h - 4, right - left, 4);
+    }
   }
   if (marks.loop) {
     const lx0 = barX(marks.loop.startBar);
@@ -117,14 +146,14 @@ function drawMarks(
       if (labels && lx0 >= 0 && lx0 <= w) {
         ctx.fillStyle = `rgba(${LOOP_RGB},${alpha})`;
         // A line above the entry and swap labels: an intro loop usually starts on the entry.
-        ctx.fillText(marks.loop.plays ? `LOOP ${marks.loop.plays}×` : 'LOOP', lx0 + 4, h - 24);
+        ctx.fillText(marks.loop.plays ? `LOOP ${marks.loop.plays}×` : 'LOOP', lx0 + 4, h - 30);
       }
     }
   }
   const line = (px: number, label: string, dashed: boolean) => {
     if (px < 0 || px > w) return;
-    ctx.strokeStyle = `rgba(${rgb},${alpha})`;
-    ctx.lineWidth = dashed ? 1 : 2;
+    ctx.strokeStyle = overview && dashed ? MIX_INK : `rgb(${MIX_RGB})`;
+    ctx.lineWidth = dashed ? 1 : 3;
     ctx.setLineDash(dashed ? [4, 3] : []);
     ctx.beginPath();
     ctx.moveTo(Math.floor(px) + 0.5, 0);
@@ -132,8 +161,12 @@ function drawMarks(
     ctx.stroke();
     ctx.setLineDash([]);
     if (labels) {
-      ctx.fillStyle = `rgba(${rgb},${alpha})`;
-      ctx.fillText(label, px + 4, h - 12);
+      // A flag on the line, readable over any waveform.
+      const width = ctx.measureText(label).width + 8;
+      ctx.fillStyle = `rgb(${MIX_RGB})`;
+      ctx.fillRect(px, h - 18, width, 14);
+      ctx.fillStyle = MIX_INK;
+      ctx.fillText(label, px + 4, h - 15);
     }
   };
   const entry = marks.overlapBars === 0 ? 'CUT' : marks.role === 'incoming' ? 'IN' : 'MIX';
@@ -308,7 +341,7 @@ export function Waveform({
       if (marks && clock) {
         ctx.font = '700 9px -apple-system, "Segoe UI", sans-serif';
         ctx.textBaseline = 'top';
-        drawMarks(ctx, marks, clock, xOf, w, h, true);
+        drawMarks(ctx, marks, clock, xOf, w, h);
       }
 
       if (loop) drawLoop(ctx, loop, xOf, w, h);
@@ -378,12 +411,9 @@ export function Waveform({
     const useSpectral = !!spectralData && spectralData.low.length > 0;
     const columns = Math.floor(w);
     for (let px = 0; px < columns; px++) {
-      const from = Math.floor((px / columns) * data.length);
-      const to = Math.max(from + 1, Math.floor(((px + 1) / columns) * data.length));
-      let amplitude = 0;
-      for (let i = from; i < to; i++) amplitude = Math.max(amplitude, data[i] || 0);
-      const half = amplitude * (centerY - 2) * 0.95;
+      const half = overviewHalf(data, px, columns, centerY);
       if (half < 0.3) continue;
+      const from = Math.floor((px / columns) * data.length);
       ctx.fillStyle = useSpectral
         ? spectralColor(spectralData!.low[from] || 0, spectralData!.mid?.[from] || 0, spectralData!.high[from] || 0)
         : '#8ab4ff';
@@ -434,7 +464,7 @@ export function Waveform({
     ctx.lineWidth = 1;
     ctx.strokeRect(Math.floor(viewportStart * w) + 0.5, 0.5, Math.max(2, viewportWidth * w) - 1, h - 1);
 
-    if (marks && clock && duration > 0) drawMarks(ctx, marks, clock, (time) => (time / duration) * w, w, h, false);
+    if (marks && clock && duration > 0) drawMarks(ctx, marks, clock, (time) => (time / duration) * w, w, h, data);
     if (loop && duration > 0) drawLoop(ctx, loop, (time) => (time / duration) * w, w, h);
 
     if (cuePoint !== null && cuePoint !== undefined && duration > 0) {
