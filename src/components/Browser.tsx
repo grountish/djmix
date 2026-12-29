@@ -1,4 +1,4 @@
-import { memo, useMemo, useState, type DragEvent } from 'react';
+import { memo, useEffect, useMemo, useRef, useState, type DragEvent } from 'react';
 import type { FilterOptions, SortOption, Track } from '@/types';
 import { effectiveAnalysis } from '@/audio/analysis/overrides';
 import { harmonicScore } from '@/audio/mix/harmonic';
@@ -28,6 +28,8 @@ interface BrowserProps {
   playing: Record<DeckId, boolean>;
   sortOption: SortOption;
   filterOptions: FilterOptions;
+  /** The track to scroll to, whatever view or filter is open; a new object asks again. */
+  shownTrack: { id: string } | null;
   referenceTrackId: string | null;
   direction: TempoDirection;
   autoEnabled: boolean;
@@ -112,6 +114,7 @@ export const Browser = memo(function Browser({
   playing,
   sortOption,
   filterOptions,
+  shownTrack,
   referenceTrackId,
   direction,
   autoEnabled,
@@ -173,6 +176,31 @@ export const Browser = memo(function Browser({
     const sort = openPlaylist ? playlistSort : sortOption;
     return sort ? [...shown].sort((a, b) => compareTracks(a, b, sort)) : shown;
   }, [view, openPlaylist, playlistRows, playlistSort, queueRows, played, tracks, byId, filterOptions, referenceAnalysis, sortOption]);
+
+  const listRef = useRef<HTMLDivElement>(null);
+  /** Still to be scrolled to: its row may only be there once the view has changed. */
+  const toShow = useRef<string | null>(null);
+  useEffect(() => {
+    const track = shownTrack ? byId.get(shownTrack.id) : undefined;
+    toShow.current = track?.id ?? null;
+    if (!track || rows.some((t) => t.id === track.id)) return;
+    // Not in the open list: only filtered out of it, or somewhere else, and then the collection has it.
+    const listed = openPlaylist ? playlistRows.get(openPlaylist.id)?.includes(track) : view === 'collection';
+    if (!listed) setView('collection');
+    const { searchQuery, bpmMin, bpmMax } = filterOptions;
+    const found = matches(track, { searchQuery });
+    const inRange = matches(track, { bpmMin, bpmMax });
+    if (!found || !inRange) onFilterChange({ ...(found && { searchQuery }), ...(inRange && { bpmMin, bpmMax }) });
+    // Only when asked: what the list shows later must not bring it back here.
+  }, [shownTrack]);
+  useEffect(() => {
+    const index = toShow.current ? rows.findIndex((t) => t.id === toShow.current) : -1;
+    const row = index < 0 ? null : listRef.current?.querySelectorAll('tbody tr')[index];
+    if (!row) return;
+    toShow.current = null;
+    row.scrollIntoView({ block: 'center', behavior: 'smooth' });
+    row.animate([{ backgroundColor: 'var(--row-shown)' }, { backgroundColor: 'var(--row-shown)', offset: 0.6 }, {}], { duration: 2000, easing: 'ease-out' });
+  }, [rows, shownTrack]);
 
   const sortBy = (field: SortOption['field']) => {
     if (!browsing || referenceAnalysis) return;
@@ -342,7 +370,7 @@ export const Browser = memo(function Browser({
           )}
         </div>
 
-        <div className="browser-list">
+        <div className="browser-list" ref={listRef}>
           {rows.length === 0 ? (
             <div className="browser-empty">
               {view === 'collection' && tracks.length === 0 && 'No tracks yet. Import some audio files to get started.'}

@@ -38,6 +38,8 @@ interface DeckProps {
   onFxChange: (type: FxType, patch: Partial<FxUnit>) => void;
   /** Out on the next beat, in an echo. */
   onLeave: () => void;
+  /** Finds the deck's track in the browser. */
+  onShowTrack: (trackId: string) => void;
 }
 
 /** Quick auto-loop lengths, in bars. */
@@ -91,6 +93,7 @@ export function Deck({
   onLoopToggle,
   onFxChange,
   onLeave,
+  onShowTrack,
 }: DeckProps) {
   const { track, playback, targetBpm, playbackMode, cuePoint, loop, loading } = state;
   const [targetBpmInput, setTargetBpmInput] = useState(targetBpm?.toString() || '');
@@ -167,9 +170,12 @@ export function Deck({
         <div className="deck-titles">
           {track ? (
             <>
-              <div className="deck-title" title={track.fileName}>
+              <button
+                className="deck-title deck-title-link"
+                title={`${track.fileName}\nClick to show it in the track list`}
+                onClick={() => onShowTrack(track.id)}>
                 {track.title || track.fileName}
-              </div>
+              </button>
               <div className="deck-artist">{track.artist || track.album || ' '}</div>
             </>
           ) : loading ? (

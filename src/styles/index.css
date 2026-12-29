@@ -417,6 +417,20 @@ select {
   text-overflow: ellipsis;
 }
 
+.deck-title-link {
+  display: block;
+  max-width: 100%;
+  padding: 0;
+  background: none;
+  color: inherit;
+  text-align: left;
+}
+
+.deck-title-link:hover:not(:disabled) {
+  color: var(--deck-color);
+  background: none;
+}
+
 .deck-title-empty {
   color: var(--text-3);
   font-weight: 400;
@@ -1609,6 +1623,19 @@ select {
 
 .row:hover {
   background: var(--panel-2);
+}
+
+/* What a row lights up in when its deck's title is clicked. */
+.row {
+  --row-shown: color-mix(in srgb, var(--accent) 40%, transparent);
+}
+
+.row.loaded-a {
+  --row-shown: color-mix(in srgb, var(--deck-a) 40%, transparent);
+}
+
+.row.loaded-b {
+  --row-shown: color-mix(in srgb, var(--deck-b) 40%, transparent);
 }
 
 .row td {

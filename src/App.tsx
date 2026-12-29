@@ -228,6 +228,10 @@ export function App() {
     [state.queue, actions],
   );
 
+  /** The track the browser is asked to show; a new object each time, so asking again works. */
+  const [shownTrack, setShownTrack] = useState<{ id: string } | null>(null);
+  const showTrack = useCallback((id: string) => setShownTrack({ id }), []);
+
   // The next mix, in each deck's own bars, for the waveforms.
   const next = state.automix.next;
   const marksFor = (deck: 'A' | 'B'): MixMarks | null => {
@@ -362,6 +366,7 @@ export function App() {
           mixMarks={marksFor('A')}
           syncMode={state.syncMode}
           {...loopAndFxHandlers('A')}
+          onShowTrack={showTrack}
         />
 
         <Mixer
@@ -401,6 +406,7 @@ export function App() {
           mixMarks={marksFor('B')}
           syncMode={state.syncMode}
           {...loopAndFxHandlers('B')}
+          onShowTrack={showTrack}
         />
       </main>
 
@@ -412,6 +418,7 @@ export function App() {
         playing={{ A: state.deckA.playback.isPlaying, B: state.deckB.playback.isPlaying }}
         sortOption={state.sortOption}
         filterOptions={state.filterOptions}
+        shownTrack={shownTrack}
         referenceTrackId={state.referenceTrackId}
         direction={state.automix.direction}
         autoEnabled={state.automix.enabled}
