@@ -19,6 +19,8 @@ export function getMixGraph(): MixGraph {
     meters = {};
     recorder = null;
     limiterAttached = attachLimiter(graph).catch((error) => console.error('Master limiter unavailable:', error));
+    // Recording from the start: a mix is only flagged once it has been heard.
+    getMasterRecorder().catch((error) => console.error('Master recorder unavailable:', error));
   }
   return graph;
 }
@@ -26,7 +28,7 @@ export function getMixGraph(): MixGraph {
 /** Seconds of master output the "bad mix" recorder keeps. */
 export const RECORDER_SECONDS = 90;
 
-/** The master recorder (before the limiter), attached on first use and kept from then on. */
+/** The master recorder (before the limiter), attached with the graph. */
 export function getMasterRecorder(): Promise<MasterRecorder> {
   const mix = getMixGraph();
   if (!recorder) {

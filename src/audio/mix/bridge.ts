@@ -1,5 +1,5 @@
 import type { AudioAnalysis } from '../analysis/types';
-import { loopedTrackBar, type MixTiming, phraseGrid } from './mixPoints';
+import { loopedTrackBar, type MixTiming, type OutgoingLoop, phraseGrid } from './mixPoints';
 import type { TransitionPlan } from './planner';
 import type { PartLane, SplitPlan } from './splitPlan';
 import { BASS_SWAP_BARS, KILL, type Lane, type LaneTarget } from './templates';
@@ -114,26 +114,75 @@ export function songsClash(plan: TransitionPlan, outgoing: SplitTrack, incoming:
 
 /**
  * The bridge in place of a planned blend, at the tempos planned for it; in the other style where
- * the chosen one doesn't fit, which is still one song at a time. Null when either track has no
- * drums where they are needed, or when the beats don't line up well enough for a blend either.
+ * the chosen one doesn't fit, which is still one song at a time. Where neither does, a break on
+ * drums from an earlier part of the outgoing track; where that has had none so far, the incoming
+ * drums under it all the same. Null when neither track has any to offer, or when the beats don't
+ * line up well enough for a blend either.
  */
 export function bridgePlan(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, options: BridgeOptions): SplitPlan | null {
-  return planStyle(plan, from, to, options) ?? planStyle(plan, from, to, { ...options, style: options.style === 'break' ? 'drums' : 'break' });
+  if (plan.kind !== 'blend') return null;
+  return (
+    planStyle(plan, from, to, options) ??
+    planStyle(plan, from, to, { ...options, style: options.style === 'break' ? 'drums' : 'break' }) ??
+    lentDrums(plan, from, to, { ...options, style: 'break' }) ??
+    planStyle(plan, from, to, { ...options, style: 'drums' }, false)
+  );
 }
 
-function planStyle(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, options: BridgeOptions): SplitPlan | null {
-  if (plan.kind !== 'blend') return null;
+function planStyle(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, options: BridgeOptions, onDrums = true): SplitPlan | null {
   const [outgoing, incoming] = [profile(from), profile(to)];
   const entry = entryBar(incoming, plan.incomingStartBar + plan.overlapBars);
-  const exit = entry === null ? null : exitBar(outgoing, options);
-  if (entry === null || !exit) return null;
+  const exit = entry === null ? null : exitBar(outgoing, options, onDrums);
+  return entry === null || !exit ? null : drumBridge(plan, outgoing, incoming, exit, entry, options);
+}
+
+/**
+ * The break for tracks that lack drums where it needs them. An outgoing track that is fading out,
+ * or in a part without drums, jumps back to its last full ones, of which only the drums (and the
+ * bassline) are heard. Under an incoming track that starts without drums they run on for the
+ * whole bridge, and it plays from its first note.
+ */
+function lentDrums(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, options: BridgeOptions): SplitPlan | null {
+  const [outgoing, incoming] = [profile(from), profile(to)];
+  const last = plan.incomingStartBar + plan.overlapBars;
+  const entry = entryBar(incoming, last);
+  // The incoming drums take over half-way, if there are any.
+  const exit = exitBar(outgoing, options) ?? lateExit(outgoing, options, entry === null ? BRIDGE_BARS : HALF_BARS);
+  if (!exit) return null;
+  if (entry !== null) return drumBridge(plan, outgoing, incoming, exit, entry, options);
+  const opening = openingBar(incoming, last);
+  if (opening === null) return null;
+  const { incomingLoop: _, ...bridge } = drumBridge(plan, outgoing, incoming, exit, opening, options);
+  return {
+    ...bridge,
+    bassSwapBar: 0,
+    kickSwapBar: BRIDGE_BARS,
+    lanes: [...neutral('outgoing'), ...neutral('incoming'), fader('incoming', [[0, 1]]), fader('outgoing', [[HALF_BARS, 1], [BRIDGE_BARS - DRUMS_OUT_EARLY, 0]])],
+    partLanes: [
+      kick('outgoing', BRIDGE_BARS),
+      kick('incoming', BRIDGE_BARS),
+      leaves('music', 0, CUT_BARS),
+      leaves('bass', 0, CUT_BARS),
+      openLows('outgoing'),
+      openLows('incoming'),
+    ],
+  };
+}
+
+/** A bar for the outgoing music to stop on, and the drums that play on from there. */
+interface Exit {
+  bar: number;
+  loop: OutgoingLoop;
+}
+
+function drumBridge(plan: TransitionPlan, outgoing: Profile, incoming: Profile, exit: Exit, entry: number, options: BridgeOptions): SplitPlan {
 
   const isBreak = options.style === 'break';
   const start = isBreak ? exit.bar : exit.bar - BRIDGE_BARS;
   // Mix now begins its tempo change at once and may run on into the overlap; Auto has it done.
   const rampStart = Math.max(start - plan.tempo.outgoingRampBars, options.timing === 'now' ? Math.min(start, Math.ceil(options.earliestBar * 4) / 4) : -Infinity);
   const swap = HALF_BARS;
-  const lag = drumLag(outgoing, exit.bar - exit.loopBars, exit.loopBars, incoming, entry, DRUM_LOOP_BARS);
+  const lag = drumLag(outgoing, exit.loop.startBar, Math.min(PHRASE_BARS, exit.loop.bars), incoming, entry, DRUM_LOOP_BARS);
   return {
     kind: 'blend',
     bridge: options.style,
@@ -144,7 +193,7 @@ function planStyle(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, optio
     incomingStartBar: entry,
     bassSwapBar: isBreak ? swap : BRIDGE_BARS,
     kickSwapBar: swap,
-    ...(isBreak ? { outgoingLoop: { startBar: exit.bar - exit.loopBars, bars: exit.loopBars } } : {}),
+    ...(isBreak ? { outgoingLoop: exit.loop } : {}),
     incomingLoop: { startBar: entry, bars: DRUM_LOOP_BARS, repeats: BRIDGE_BARS / DRUM_LOOP_BARS },
     incomingLagBeats: lag,
     // Their keys never sound together.
@@ -203,10 +252,22 @@ function entryBar(track: Profile, last: number): number | null {
 }
 
 /**
- * The outgoing bar on which its music stops. Auto: the last good one before the track fades or
- * its music ends by itself. Mix now, or a bar the user chose: the best one close by.
+ * Where an incoming track without drums starts: the phrase line its first voice or instrument is
+ * on or after. Null when that comes later than the planned blend would have ended (`last`).
  */
-function exitBar(track: Profile, { style, timing, earliestBar, startBar }: BridgeOptions): { bar: number; loopBars: number } | null {
+function openingBar(track: Profile, last: number): number | null {
+  const first = foreground(track).indexOf(true);
+  if (first < 0 || first > last) return null;
+  const phase = phrasePhase(track, first);
+  return first < phase ? 0 : first - ((first - phase) % PHRASE_BARS);
+}
+
+/**
+ * The outgoing bar on which its music stops, with drums right before it (unless `onDrums` is
+ * false). Auto: the last good one before the track fades or its music ends by itself. Mix now, or
+ * a bar the user chose: the best one close by.
+ */
+function exitBar(track: Profile, { style, timing, earliestBar, startBar }: BridgeOptions, onDrums = true): Exit | null {
   const { whole } = track;
   const drums = drummed(track);
   const ends = Math.min(track.fades, foreground(track).lastIndexOf(true) + PHRASE_BARS);
@@ -219,12 +280,12 @@ function exitBar(track: Profile, { style, timing, earliestBar, startBar }: Bridg
     for (let bar = Math.max(from, earliest); bar <= Math.min(to, whole.length); bar++) {
       const intoPhrase = (bar - phrasePhase(track, bar) + PHRASE_BARS) % PHRASE_BARS;
       if (intoPhrase % HALF_BARS !== 0) continue;
-      const loopBars = [PHRASE_BARS, HALF_BARS].find((bars) => all(drums, bar - bars, bars));
+      const loopBars = [PHRASE_BARS, HALF_BARS].find((bars) => bar >= bars && (!onDrums || all(drums, bar - bars, bars)));
       if (!loopBars) continue;
       const cost = distance(bar) + (intoPhrase === 0 ? 0 : 1) + (loopBars === PHRASE_BARS ? 0 : 0.25) + (singsAcross(track, bar) ? 0.5 : 0);
       if (!best || cost < best.cost) best = { bar, loopBars, cost };
     }
-    return best && { bar: best.bar, loopBars: best.loopBars };
+    return best && { bar: best.bar, loop: { startBar: best.bar - best.loopBars, bars: best.loopBars } };
   };
   const wanted = startBar === undefined ? undefined : startBar + before;
   return (
@@ -232,6 +293,28 @@ function exitBar(track: Profile, { style, timing, earliestBar, startBar }: Bridg
     (timing === 'end' ? pick(ends - END_WINDOW_BARS, ends, (bar) => (ends - bar) / (2 * PHRASE_BARS)) : null) ??
     pick(earliest, earliest + PHRASE_BARS - 1, (bar) => (bar - earliest) / PHRASE_BARS)
   );
+}
+
+/**
+ * The bar a track stops on that has no drums right before any: soon, on a phrase line if there is
+ * one. A track already fading out is let go of on the next bar, whichever that is. It goes on with
+ * its last full drums, a phrase of them or `atLeast` that many bars; null when it has had none.
+ */
+function lateExit(track: Profile, { timing, earliestBar, startBar }: BridgeOptions, atLeast: number): Exit | null {
+  const drums = drummed(track);
+  const ends = Math.min(track.fades, foreground(track).lastIndexOf(true) + 1);
+  const earliest = Math.max(Math.ceil(earliestBar), startBar ?? (timing === 'end' ? ends - PHRASE_BARS : 0));
+  const costs = Array.from({ length: PHRASE_BARS }, (_, i) => earliest + i).flatMap((bar) => {
+    const intoPhrase = (bar - phrasePhase(track, bar) + PHRASE_BARS) % PHRASE_BARS;
+    if (bar > track.whole.length || (bar < ends && intoPhrase % HALF_BARS !== 0)) return [];
+    const faded = Math.max(0, bar - Math.max(earliest, ends)) / 2;
+    return [{ bar, cost: (bar - earliest) / PHRASE_BARS + faded + (bar >= ends || intoPhrase === 0 ? 0 : 1) + (bar < ends && singsAcross(track, bar) ? 0.5 : 0) }];
+  });
+  if (costs.length === 0) return null;
+  const { bar } = costs.reduce((best, next) => (next.cost < best.cost ? next : best));
+  const lines = drums.map((_, from) => from).filter((from) => from <= bar - BRIDGE_BARS && (from - phrasePhase(track, from) + PHRASE_BARS) % HALF_BARS === 0);
+  const from = [BRIDGE_BARS, atLeast].flatMap((bars) => lines.filter((line) => all(drums, line, bars)).slice(-1))[0];
+  return from === undefined ? null : { bar, loop: { startBar: from, bars: bar - from } };
 }
 
 /** Whether a voice sounds right through the bar line, half a beat to either side. */

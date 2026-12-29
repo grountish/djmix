@@ -142,9 +142,8 @@ describe('where a bridge goes', () => {
     expect(entry([...repeat(16, { drums: -16 }), ...repeat(8, { drums: -22, music: -14 }), ...repeat(60, SUNG)])).toBe(8);
     // A piano, then the band.
     expect(entry([...repeat(8, { music: -14 }), ...repeat(60, SUNG)])).toBe(8);
-    // Forty bars of drums are an intro to blend, as is a track without any.
+    // Forty bars of drums are an intro to blend.
     expect(entry([...repeat(40, { drums: -16 }), ...repeat(60, SUNG)])).toBeUndefined();
-    expect(entry(repeat(60, { bass: -16, music: -14 }))).toBeUndefined();
   });
 
   it('takes the other style where the chosen one has no drums to loop yet', () => {
@@ -155,10 +154,62 @@ describe('where a bridge goes', () => {
     expect([plan(12).bridge, plan(12).outgoingStartBar]).toEqual(['break', 15]);
   });
 
-  it('is nowhere when the outgoing drums rest, or the tracks are too far apart to blend', () => {
-    const quiet = song([...repeat(20, SUNG), ...repeat(80, { music: -14, voice: -16 })]);
-    expect(start({ earliestBar: 30 }, quiet)).toBeUndefined();
+  it('is nowhere when neither track has drums, or they are too far apart to blend', () => {
+    const tune = song(repeat(100, { music: -14, voice: -16 }));
+    for (const style of ['break', 'drums'] as const) expect(bridgePlan(blend(), tune, tune, { ...atEnd, style })).toBeNull();
     expect(bridgePlan(blend({ kind: 'cut', overlapBars: 0 }), OUTGOING, INCOMING, atEnd)).toBeNull();
+  });
+});
+
+describe('drums from an earlier part', () => {
+  /** The outgoing bars heard on each bar of the bridge, and how much of their music. */
+  const lent = (plan: SplitPlan) => Array.from({ length: 8 }, (_, bar) => loopedTrackBar(plan.outgoingLoop, plan.outgoingStartBar + bar));
+  const silentMusic = (plan: SplitPlan) => [0, 2, 4, 6, 7.9].every((bar) => heard(plan, 'outgoing', 'music', bar) < 0.001);
+
+  it('carry a Mix now while the track fades out, whichever style was chosen', () => {
+    for (const style of ['break', 'drums'] as const) {
+      const plan = bridgePlan(blend(), OUTGOING, INCOMING, { style, timing: 'now', earliestBar: 101.2 })!;
+      expect(plan).toMatchObject({ bridge: 'break', outgoingStartBar: 102, incomingStartBar: 8 });
+      expect(lent(plan)).toEqual([92, 93, 94, 95, 96, 97, 98, 99]);
+      expect(silentMusic(plan)).toBe(true);
+    }
+  });
+
+  it('carry the end of a track whose drums rest, from a phrase line', () => {
+    const quiet = song([...repeat(32, SUNG), ...repeat(68, { music: -14, voice: -16 })]);
+    const plan = bridgePlan(blend(), quiet, INCOMING, { ...atEnd, earliestBar: 42, timing: 'now' })!;
+    expect([plan.outgoingStartBar % 4, plan.outgoingStartBar >= 42, plan.outgoingStartBar < 50]).toEqual([0, true, true]);
+    expect(lent(plan)).toEqual([24, 25, 26, 27, 28, 29, 30, 31]);
+    expect(silentMusic(plan)).toBe(true);
+  });
+
+  it('are half a phrase where the track has had no more, for an incoming track that has its own', () => {
+    const brief = song([...repeat(8, { music: -14 }), ...repeat(4, SUNG), ...repeat(40, { music: -14, voice: -16 }), ...repeat(40, SUNG)]);
+    const now: BridgeOptions = { style: 'break', timing: 'now', earliestBar: 24 };
+    expect(lent(bridgePlan(blend(), brief, INCOMING, now)!).slice(0, 4)).toEqual([8, 9, 10, 11]);
+    expect(bridgePlan(blend({ incomingStartBar: 0 }), brief, song(repeat(60, { music: -14 })), now)).toBeNull();
+  });
+
+  it('run under an incoming track without drums, which plays from its first note', () => {
+    const tune = song([...repeat(60, { bass: -16, music: -14, voice: -16 })]);
+    const plan = bridgePlan(blend(), OUTGOING, tune, atEnd)!;
+    expect(plan).toMatchObject({ bridge: 'break', outgoingStartBar: 100, incomingStartBar: 0, bassSwapBar: 0 });
+    expect(plan.incomingLoop).toBeUndefined();
+    for (const bar of [0, 2, 4, 6, 7.9]) {
+      expect([heard(plan, 'incoming', 'music', bar), heard(plan, 'incoming', 'bass', bar)]).toEqual([1, 1]);
+      expect(heard(plan, 'outgoing', 'bass', bar)).toBeLessThan(0.001);
+    }
+    expect(silentMusic(plan)).toBe(true);
+    expect([0, 4, 7.6].map((bar) => heard(plan, 'outgoing', 'drums', bar))).toEqual([1, 1, 0]);
+    expect(lows(plan, 'outgoing', 7)).toBe(0);
+  });
+
+  it('give way to the incoming ones where the outgoing track has had none yet', () => {
+    const late = song([...repeat(40, { music: -14, voice: -16 }), ...repeat(60, SUNG)]);
+    const plan = bridgePlan(blend(), late, INCOMING, { style: 'break', timing: 'now', earliestBar: 10 })!;
+    expect(plan).toMatchObject({ bridge: 'drums', incomingStartBar: 8 });
+    expect(plan.outgoingStartBar).toBeGreaterThanOrEqual(10);
+    expect(plan.outgoingLoop).toBeUndefined();
   });
 });
 

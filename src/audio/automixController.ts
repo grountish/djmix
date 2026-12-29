@@ -263,7 +263,9 @@ function describeBridge(plan: SplitPlan): string {
   const at = plan.outgoingStartBar + 1;
   const what =
     plan.bridge === 'break'
-      ? `drum break at bar ${at}: only drums and bass for ${plan.overlapBars} bars, then the next track from its bar ${plan.incomingStartBar + 1}`
+      ? plan.incomingLoop
+        ? `drum break at bar ${at}: only drums and bass for ${plan.overlapBars} bars, then the next track from its bar ${plan.incomingStartBar + 1}`
+        : `drums only from bar ${at}: they run on for ${plan.overlapBars} bars under the next track, which plays from its bar ${plan.incomingStartBar + 1}`
       : `drums first at bar ${at}: the next track's drums under the last ${plan.overlapBars} bars, then all of it from its bar ${plan.incomingStartBar + 1}`;
   const warnings = plan.warnings.length ? ` · ⚠ ${plan.warnings.join('; ')}` : '';
   return `${what} · ${plan.tempo.meetBpm.toFixed(1)} BPM · ${plan.harmonic.outgoingKey}→${plan.harmonic.incomingKey}${warnings}`;

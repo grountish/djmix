@@ -53,6 +53,16 @@ test('a quiet recording plays as loud as a loud one', async ({ page }) => {
   console.log(`recorded at ${recorded.join(' and ')} LUFS, played ${(levels[0] - levels[1]).toFixed(2)} dB apart`);
   expect(Math.abs(levels[0] - levels[1]), 'dB between the decks').toBeLessThan(0.5);
 
+  // "Flag mix" saves what was heard before it was pressed, the first time too.
+  const flagged = await page.evaluate(async () => {
+    const graph = '/src/audio/engine/liveGraph.ts';
+    const { getMasterRecorder } = (await import(/* @vite-ignore */ graph)) as typeof import('../src/audio/engine/liveGraph');
+    const { channels, sampleRate } = await (await getMasterRecorder()).dump();
+    return { seconds: channels[0].length / sampleRate, peak: channels[0].reduce((max, x) => Math.max(max, Math.abs(x)), 0) };
+  });
+  expect(flagged.seconds).toBeGreaterThan(2);
+  expect(flagged.peak).toBeGreaterThan(0.05);
+
   // GAIN belongs to the track it was set for.
   const trims = () =>
     page.evaluate(() => {

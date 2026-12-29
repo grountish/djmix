@@ -377,3 +377,20 @@ Checked against the block starts of 58 tracks, read by eye off their split parts
 56 after. On 663 planned pairs from the library, blends in which both tracks' blocks meet went
 from 31 to 49 of the 51 that can be checked, and mixes that lose the first bars of the incoming
 track from 211 to 7. Open: "Wear Me Down" (really starts on 2) and "Claim It" (on 1).
+
+### No voice over voice, wherever the mix starts — done (2026-12-29)
+
+Reported (flagged) on "Vuela, Vuela" → "Carry On, Turn Me On": Mix now 17 s before the end put a
+sung chorus under the next track, with "Drums first" chosen. Neither bridge fitted a track that was
+fading out, so the plain blend ran, and its replay jumped back 60 bars into full voice.
+`bridgePlan` now has two more steps before it gives up:
+
+- **Lent drums** (`lentDrums`): the outgoing music stops, at once if it is fading, and the deck jumps
+  back to its last full drums, heard alone. Under an incoming track that opens without drums they run
+  on for the whole bridge, and it plays from its first note.
+- **Incoming drums under a track that has had none so far** (`exitBar` with `onDrums` false).
+
+Pairs in which both songs were in the foreground, before (98 split tracks, 729 pairs) → after (111,
+834): Mix now with 10 s left 36 % → 0, with 6 s left 38 % → 0, a third of the way in 4 % → 0.4 %; Auto
+3 % → 0. The other mixes are the same as before. Tracks that aren't split
+yet still blend, replay included.
