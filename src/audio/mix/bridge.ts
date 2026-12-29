@@ -113,10 +113,15 @@ export function songsClash(plan: TransitionPlan, outgoing: SplitTrack, incoming:
 }
 
 /**
- * The bridge in place of a planned blend, at the tempos planned for it. Null when either track has
- * no drums where they are needed, or when the beats don't line up well enough for a blend either.
+ * The bridge in place of a planned blend, at the tempos planned for it; in the other style where
+ * the chosen one doesn't fit, which is still one song at a time. Null when either track has no
+ * drums where they are needed, or when the beats don't line up well enough for a blend either.
  */
 export function bridgePlan(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, options: BridgeOptions): SplitPlan | null {
+  return planStyle(plan, from, to, options) ?? planStyle(plan, from, to, { ...options, style: options.style === 'break' ? 'drums' : 'break' });
+}
+
+function planStyle(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, options: BridgeOptions): SplitPlan | null {
   if (plan.kind !== 'blend') return null;
   const [outgoing, incoming] = [profile(from), profile(to)];
   const entry = entryBar(incoming, plan.incomingStartBar + plan.overlapBars);

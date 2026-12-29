@@ -147,6 +147,14 @@ describe('where a bridge goes', () => {
     expect(entry(repeat(60, { bass: -16, music: -14 }))).toBeUndefined();
   });
 
+  it('takes the other style where the chosen one has no drums to loop yet', () => {
+    // Mix now in the first seconds: the drums set in on bar 7, so there is nothing to loop before bar 11.
+    const early = song([...repeat(7, { music: -14 }), ...repeat(90, SUNG)], { grid: 7 });
+    const plan = (earliestBar: number) => bridgePlan(blend(), early, INCOMING, { style: 'break', timing: 'now', earliestBar })!;
+    expect([plan(2).bridge, plan(2).outgoingStartBar]).toEqual(['drums', 7]);
+    expect([plan(12).bridge, plan(12).outgoingStartBar]).toEqual(['break', 15]);
+  });
+
   it('is nowhere when the outgoing drums rest, or the tracks are too far apart to blend', () => {
     const quiet = song([...repeat(20, SUNG), ...repeat(80, { music: -14, voice: -16 })]);
     expect(start({ earliestBar: 30 }, quiet)).toBeUndefined();
