@@ -10,6 +10,13 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — deck effects rebuilt (sound + controls) — IN PROGRESS (2026-12-29)
+
+New effect engine (`engine/fx.ts`, `fxEngine.ts`: several effects at once, bass kept clean, repeats exactly on the
+beat, roll, gate, an "echo out" exit) and a strip of pads on each deck (`FxStrip.tsx`) instead of the mixer's FX rows.
+Files: those plus `mixGraph.ts`, `playbackEngine.ts`, `mixerPrefs.ts`, `types/index.ts`, `AppContext.tsx`, `App.tsx`,
+`Mixer.tsx`, `Deck.tsx`, `index.css`, `e2e/fx.spec.ts`. `runner.ts` keeps calling `scheduleEchoOut` / `setFx` as it does.
+
 ## Session e197f950 — queue pinned beside the list — DONE `4a053d5` (2026-12-29)
 
 The pin on the sidebar's Queue row opens `QueuePanel.tsx` right of the list (`store/queue.ts`; new action
