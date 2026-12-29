@@ -10,15 +10,23 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — the bass as its own part, so Auto swaps only the bassline — IN PROGRESS (2026-12-29)
+## Session e197f950 — the bass as its own part, so Auto swaps only the bassline — DONE `fba8eda` (2026-12-29)
 
-Demucs splits each track once in the background (`electron/stems.cjs` + a Python environment in userData/stems). A deck
-plays the bass as its own part through the stretcher, and a blend between two split tracks swaps the basslines while the
-kick runs on. Mine: `engine/deckPlayer.ts`, `engine/mixGraph.ts`, new `mix/bassSwap.ts`, `audio/stems.ts`,
-`store/useStems.ts`, `electron/stems.cjs`. A few lines only, merged around the uncommitted "prepared Auto" work without
-changing its lines: `engine/stretch.ts`, `mix/templates.ts` (a new lane name), `mix/runner.ts`, `automixController.ts`
-(one call after the plan is made), `App.tsx`, `main.js`, `preload.js`. `planner.ts`, `balance.ts`, `metrics.ts` and
-`mixPoints.ts` stay yours: the swap changes a finished plan, not the planning.
+Demucs splits each track once in the background (`electron/stems.cjs` + `stemSplitter.py`, a Python environment in
+userData/stems made by `npm run stems:setup`; `store/useBasslines.ts`, `BasslineStatus.tsx` in the bottom bar). A deck
+plays rest and bassline as four channels of one stretched signal (`DeckPlayer.setBass`, `DeckChannel.bass` in
+`mixGraph.ts`). `mix/bassSwap.ts` changes a finished plan between two split decks: `lanes` then move only the kicks,
+`bassLanes` the basslines, `kickSwapBar` says when the kicks swap. `planner.ts`, `balance.ts`, `metrics.ts` and
+`mixPoints.ts` are untouched. Every file is free.
+
+For whoever is on the uncommitted "prepared Auto" work: my lines in `runner.ts`, `automixController.ts`, `stretch.ts`,
+`templates.ts`, `App.tsx`, `types/index.ts` and `main.js` sit beside yours, none of yours changed. For session 4ff3fd94:
+`connectPhone(…)` in the committed `main.js` stood inside the catch of `playlists:load` and never ran; it is at the end
+of the file now, as in the working copy.
+
+Failing in the working copy with and without this: `overlapPreview.test.ts` (2), `prepare.test.ts` "preserves a viable
+blend…", e2e `automix.spec.ts` ("No intro loop fits") and `playlists.spec.ts` "Auto keeps to its playlist" (6 BPM rule).
+On the commit alone `automix.spec.ts` passes.
 
 ## Session 4ff3fd94 — the phone lists the best next tracks first — DONE `a9e0056` (2026-12-29)
 
