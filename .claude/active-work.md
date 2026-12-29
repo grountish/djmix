@@ -10,6 +10,20 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — phrases counted from where the music really starts — DONE `f46e1b1` (2026-12-29)
+
+Phrase lines, the downbeat and the first bar of files cut a hair short (`change.ts`, `structure.ts`, `downbeat.ts`,
+`firstBeatOf`); lead-ins of any length are played (`MAX_PICKUP_BARS`). Beat 0 may now lie up to 0.1 s before the file:
+`DeckPlayer.seek` / `scheduleJump` take such a time and start that much later. See the end of `docs/AUTOMIX_PLAN.md`.
+Every file is free.
+
+For whoever is on the uncommitted "prepared Auto" work: `ANALYZER_VERSION` is 14 in the working copy (yours said 13), so
+the library is analysed again, your `music` profile included. In your uncommitted lines I changed two things in
+`mixPoints.ts`, both for you to commit or drop: the check of `songBars` at the lead-in now takes the bars off the end of
+the blend instead of skipping the lead-in (`over`; not when both songs sing there), and `overlapBars` is that much
+shorter. In `mixPoints.test.ts` your "vocal-free phrase" test expects bar 0 instead of 1, and there is one test more.
+Unit tests: 427 of 427 pass in the working copy.
+
 ## Session e197f950 — every track at one loudness (auto gain) — DONE `5bb58da` (2026-12-29)
 
 `loudnessTrimDb` aims at −14 LUFS (was −11) with up to 12 dB of boost (was 6), so old quiet recordings reach it too. A new
