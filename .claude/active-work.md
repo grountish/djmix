@@ -10,10 +10,11 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — every track at one loudness (auto gain) — IN PROGRESS (2026-12-29)
+## Session e197f950 — every track at one loudness (auto gain) — DONE `5bb58da` (2026-12-29)
 
-`loudnessTrimDb` in `audio/engine/curves.ts` (target −11 → −14 LUFS, boost up to 12 dB) and, in `AppContext.tsx`, the GAIN
-knob back to 0 on a new track (`SET_DECK_TRACK`, `loadToDeck`).
+`loudnessTrimDb` aims at −14 LUFS (was −11) with up to 12 dB of boost (was 6), so old quiet recordings reach it too. A new
+track on a deck puts its GAIN knob back to 0. `gain.spec.ts` checks both. Every file is free; the uncommitted
+"prepared Auto" lines are unchanged.
 
 ## Session e197f950 — the mix region: a calmer colour, shown only when a mix is coming — DONE `cf6866a` (2026-12-29)
 
