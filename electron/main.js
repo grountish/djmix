@@ -7,6 +7,18 @@ const isDev = process.env.NODE_ENV === 'development' || !app.isPackaged;
 
 let mainWindow = null;
 
+// The installed app and a developer copy keep one library on disk: with both open, each would
+// overwrite what the other saved.
+if (!app.requestSingleInstanceLock()) {
+  console.log('DJ Mix is already open; quit it before starting another copy.');
+  app.exit(0);
+}
+app.on('second-instance', () => {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.focus();
+});
+
 function createWindow() {
   mainWindow = new BrowserWindow({
     width: 1400,

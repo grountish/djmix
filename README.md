@@ -65,6 +65,15 @@ npm run dev
 npm run build:electron
 ```
 
+### Install on this Mac
+
+```bash
+# Build the app and put it in /Applications as "DJ Mix" (run again to update it)
+npm run install:mac
+```
+
+The installed app shares its library, playlists and analysis with `npm run dev`, so only one of the two opens at a time.
+
 ### Build a Windows Installer
 
 This app is an Electron desktop app, so the simplest way to share it with a Windows user is to send them the packaged installer.
