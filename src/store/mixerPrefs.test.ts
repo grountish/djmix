@@ -20,8 +20,17 @@ describe('mixer preferences', () => {
   });
 
   it('saved before there was a held tempo load with it off', () => {
-    localStorage.setItem(KEY, JSON.stringify({ crossfader: { curve: 'smooth', reverse: false }, syncMode: 'bar', mixStyle: 'loop' }));
+    localStorage.setItem(KEY, JSON.stringify({ crossfader: { curve: 'smooth', reverse: false }, syncMode: 'bar', bridge: null, mixStyle: 'loop' }));
     expect(loadMixerPrefs()).toMatchObject({ syncMode: 'bar', mixStyle: 'loop', hold: { on: false, bpm: 130 } });
+  });
+
+  it('start with drum breaks, whatever was set before there were any, and keep the choice', () => {
+    localStorage.setItem(KEY, JSON.stringify({ mixStyle: 'loop' }));
+    expect(loadMixerPrefs()).toMatchObject({ mixStyle: 'blend', bridge: 'break' });
+    for (const choice of [{ mixStyle: 'blend', bridge: 'drums' }, { mixStyle: 'blend', bridge: null }, { mixStyle: 'loop', bridge: null }] as const) {
+      saveMixerPrefs({ ...DEFAULT_MIXER_PREFS, ...choice });
+      expect(loadMixerPrefs()).toMatchObject(choice);
+    }
   });
 
   it("keep how a deck's effects are set, but switch none on", () => {

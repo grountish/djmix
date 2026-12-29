@@ -122,6 +122,7 @@ export function useAutoDj(playlist: Playlist | null): void {
       const plan = previewTransition(decks.current.id, outgoing, incoming, timing, {
         startBar,
         style: automix.style,
+        bridge: automix.bridge,
         holdBpm: heldBpm(state),
       });
       if (!plan) return clearNext();
@@ -166,6 +167,7 @@ function samePlan(a: NextMix | null, b: NextMix): boolean {
       n.incomingTrackId,
       n.timing,
       n.plan.kind,
+      n.plan.bridge ?? '-',
       n.plan.overlapBars,
       n.plan.outgoingStartBar,
       n.plan.incomingStartBar,

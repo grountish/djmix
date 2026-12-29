@@ -1,5 +1,5 @@
 import { DeckPlayer } from './deckPlayer';
-import { createMixGraph, type DeckId, type MixGraph } from './mixGraph';
+import { createMixGraph, type DeckId, type MixGraph, partInputs } from './mixGraph';
 import type { StretchFactory } from './stretch';
 
 export interface OfflineMix {
@@ -22,8 +22,8 @@ export function createOfflineMix(
     ctx,
     graph,
     decks: {
-      A: new DeckPlayer(ctx, graph.decks.A.input, createStretch, graph.decks.A.bass.input),
-      B: new DeckPlayer(ctx, graph.decks.B.input, createStretch, graph.decks.B.bass.input),
+      A: new DeckPlayer(ctx, graph.decks.A.input, createStretch, partInputs(graph, 'A')),
+      B: new DeckPlayer(ctx, graph.decks.B.input, createStretch, partInputs(graph, 'B')),
     },
   };
 }

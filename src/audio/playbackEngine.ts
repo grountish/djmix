@@ -7,7 +7,7 @@ import type { DeckBeats } from './engine/fx';
 import { getMixGraph } from './engine/liveGraph';
 import { LoopController } from './engine/loop';
 import { createStretchNode, STRETCH_LEAD } from './engine/stretch';
-import type { DeckId, MixGraph } from './engine/mixGraph';
+import { type DeckId, type MixGraph, partInputs } from './engine/mixGraph';
 import { nextUnitOnClock, phaseSyncTarget, type SyncMaster, type SyncMode, syncStartUnit } from './engine/sync';
 import { ctxTimeAt, type PlayheadAnchor, SCHEDULE_LEAD, trackTimeAt } from './engine/transport';
 
@@ -40,7 +40,7 @@ function getDeck(deckId: DeckId): DeckEngine {
 }
 
 function createDeckEngine(graph: MixGraph, id: DeckId): DeckEngine {
-  const player = new DeckPlayer(graph.ctx, graph.decks[id].input, createStretchNode, graph.decks[id].bass.input);
+  const player = new DeckPlayer(graph.ctx, graph.decks[id].input, createStretchNode, partInputs(graph, id));
   const deck: DeckEngine = { player, loop: new LoopController(player, graph.ctx), clock: null };
   deck.player.onEnded = () => {
     stopTimeTracking(deck);
@@ -56,9 +56,9 @@ export async function loadAudioBufferToDeck(deckId: DeckId, audioBuffer: AudioBu
   await deck.player.load(audioBuffer);
 }
 
-/** Gives a deck the bassline of the track it holds (see DeckPlayer.setBass). */
-export function setDeckBass(deckId: DeckId, track: AudioBuffer, bass: AudioBuffer): Promise<boolean> {
-  return getDeck(deckId).player.setBass(track, bass);
+/** Gives a deck the drums and the bassline of the track it holds (see DeckPlayer.setParts). */
+export function setDeckParts(deckId: DeckId, track: AudioBuffer, parts: Record<'drums' | 'bass', AudioBuffer>): Promise<boolean> {
+  return getDeck(deckId).player.setParts(track, parts);
 }
 
 /** The loaded track's grid and phrases: loops snap to it and sync aligns by it. */

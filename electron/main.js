@@ -265,7 +265,7 @@ ipcMain.handle('playlists:save', async (event, playlists) => {
   }
 });
 
-// The bassline of each track as a part of its own
+// Each track split into its parts
 require('./stems.cjs').connectStems(ipcMain, app);
 
 // Diagnostic reports (the "bad mix" button): a folder of files under userData/reports.

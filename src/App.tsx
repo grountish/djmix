@@ -5,12 +5,13 @@ import { usePlaylists } from '@/store/usePlaylists';
 import { usePhoneRemote } from '@/store/usePhoneRemote';
 import { Browser, Deck, Mixer, Settings } from '@/components';
 import { BadMixButton } from '@/components/BadMixButton';
-import { BasslineStatus } from '@/components/BasslineStatus';
+import { StemStatus } from '@/components/StemStatus';
 import { NextMix } from '@/components/NextMix';
 import { PhoneDialog } from '@/components/PhoneDialog';
 import { TempoHoldControl } from '@/components/TempoHoldControl';
 import { SYNC_MODES } from '@/audio/engine/sync';
-import { MIX_STYLES, type MixStyle } from '@/audio/mix/mixPoints';
+import { BRIDGE_STYLES, type BridgeStyle } from '@/audio/mix/bridge';
+import { loopedTrackBar, loopWrapsBy, MIX_STYLES, type MixStyle } from '@/audio/mix/mixPoints';
 import { holdRate } from '@/audio/mix/tempoPlan';
 import { loudnessTrimDb } from '@/audio/engine/curves';
 import type { MixMarks } from '@/components/Waveform';
@@ -256,12 +257,12 @@ export function App() {
     if (next.incoming === deck && track?.id === next.incomingTrackId) {
       // An intro loop plays some bars more than once: the overlap covers that many fewer of the track's.
       const intro = plan.incomingLoop;
-      const repeated = intro ? intro.repeats * intro.bars : 0;
+      const repeated = intro ? loopWrapsBy(intro, plan.incomingStartBar + plan.overlapBars - 1) * intro.bars : 0;
       return {
         role: 'incoming',
         startBar: plan.incomingStartBar,
         overlapBars: plan.overlapBars - repeated,
-        swapBar: plan.incomingStartBar + plan.bassSwapBar - repeated,
+        swapBar: loopedTrackBar(intro, plan.incomingStartBar + plan.bassSwapBar),
         ...(intro ? { loop: { startBar: intro.startBar, bars: intro.bars, plays: intro.repeats + 1 } } : {}),
         live: next.live,
       };
@@ -325,10 +326,10 @@ export function App() {
         </label>
         <label
           className="topbar-sync"
-          title="How the next track comes in. Blend: the tracks overlap as they are. Loop: the incoming track comes in early and holds a sparse phrase of its intro (anything short of kick and bassline together) on a loop while it fades in, then plays on into its drop on the bass swap; a track without one holds its first beat phrase, bass cut. It never comes in past its first drop. The outgoing track loops its last phrase when that helps">
+          title="How the next track comes in. Drum break: the music stops at the end of a phrase, 8 bars of only drums and bass lead over, then the next track starts. Drums first: the next track's drums come in under the last 8 bars, then all of it takes over, so the music never stops. Both keep two songs from talking over each other; tracks that don't, or aren't split yet (see the status bar), blend. Blend: the tracks overlap as they are. Loop: the incoming track comes in early and holds a sparse phrase of its intro (anything short of kick and bassline together) on a loop while it fades in, then plays on into its drop on the bass swap; a track without one holds its first beat phrase, bass cut. It never comes in past its first drop. The outgoing track loops its last phrase when that helps">
           <span>MIX</span>
-          <select value={state.automix.style} onChange={(e) => actions.setMixStyle(e.target.value as MixStyle)}>
-            {MIX_STYLES.map(({ style, label }) => (
+          <select value={state.automix.bridge ?? state.automix.style} onChange={(e) => actions.setMixStyle(e.target.value as MixStyle | BridgeStyle)}>
+            {[...BRIDGE_STYLES, ...MIX_STYLES].map(({ style, label }) => (
               <option key={style} value={style}>
                 {label}
               </option>
@@ -458,7 +459,7 @@ export function App() {
           <span className="status-deck status-deck-b">B</span> {state.deckB.track?.title || state.deckB.track?.fileName || 'empty'}
         </span>
         <span className="status-right">
-          <BasslineStatus />
+          <StemStatus />
           <span>Crossfader {Math.round(state.crossfader * 100)}</span>
           <span className="status-sep" />
           <span>Master {Math.round(state.masterVolume * 100)}%</span>

@@ -6,12 +6,16 @@ import { synthesizeTrack, type SyntheticSection } from '../analysis/syntheticTra
 import type { AudioAnalysis } from '../analysis/types';
 import { constantClock } from '../analysis/beatClock';
 import { createOfflineMix } from '../engine/offlineMix';
+import type { MixGraph } from '../engine/mixGraph';
 import { createStretchNode } from '../engine/stretch';
 import { kickPhaseOffset } from './metrics';
 import { swapBasslineOnly } from './bassSwap';
+import { bridgePlan, type BridgeStyle } from './bridge';
 import { planTransition, type TransitionPlan } from './planner';
 import { renderWithRunner, TransitionRunner } from './runner';
+import type { SplitPlan } from './splitPlan';
 import { trackClock } from './trackClock';
+import { measureLevels } from './trackLevels';
 
 const SAMPLE_RATE = 44100;
 const FULL = { kick: true, clap: true, hats: true, bass: true, chords: true };
@@ -483,25 +487,24 @@ describe('transition runner', () => {
 });
 
 describe('a mix between two split tracks', () => {
-  it('swaps the basslines on the planned bar and keeps the outgoing kick until its own', async () => {
-    const drums = { kick: true, clap: true, hats: true, chords: true };
-    // Each part of each deck is tapped on its own, so what plays when can be read off directly.
-    const split = (bpm: number, sections: SyntheticSection[]) => {
-      const full = track(bpm, sections);
-      const without = track(bpm, sections.map((section) => ({ ...section, bass: false }))).channels;
-      return { ...full, bass: full.channels.map((c, side) => c.map((v, i) => v - without[side][i])) };
-    };
-    const outgoing = split(124, [{ bars: 40, ...drums, bass: true }]);
-    const incoming = split(124, [{ bars: 16, kick: true, hats: true }, { bars: 24, ...drums, bass: true }]);
-    const seconds = 70;
-    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 4, length: seconds * SAMPLE_RATE, sampleRate: SAMPLE_RATE });
+  const PARTS = ['drums', 'bass', 'music'] as const;
+  const drums = { kick: true, clap: true, hats: true };
+  type Song = ReturnType<typeof song>;
+
+  /** A track and its parts; the chords are its music. */
+  function song(bpm: number, sections: SyntheticSection[]) {
+    const full = track(bpm, sections);
+    const without = (cut: Partial<SyntheticSection>) => track(bpm, sections.map((section) => ({ ...section, ...cut }))).channels;
+    const [drumsAndMusic, beat] = [without({ bass: false }), without({ bass: false, chords: false })];
+    return { ...full, drums: beat, bass: full.channels.map((c, side) => c.map((v, i) => v - drumsAndMusic[side][i])) };
+  }
+
+  /** Two decks holding split tracks, A playing from `from`; every part of each is tapped on its own, after its fader. */
+  async function setUp(outgoing: Song, incoming: Song, from: number, seconds: number) {
+    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 6, length: seconds * SAMPLE_RATE, sampleRate: SAMPLE_RATE });
     const mix = createOfflineMix(ctx, ctx.createGain(), createStretchNode);
-    const taps = ctx.createChannelMerger(4);
-    // After the isolators: 0/1 = kick band of A / B, 2/3 = bassline of A / B.
-    mix.graph.decks.A.eq.low.connect(taps, 0, 0);
-    mix.graph.decks.B.eq.low.connect(taps, 0, 1);
-    mix.graph.decks.A.bass.fader.connect(taps, 0, 2);
-    mix.graph.decks.B.bass.fader.connect(taps, 0, 3);
+    const taps = ctx.createChannelMerger(6);
+    (['A', 'B'] as const).forEach((id, deck) => PARTS.forEach((part, i) => mix.graph.decks[id].parts[part].fader.connect(taps, 0, deck * 3 + i)));
     taps.connect(ctx.destination);
     const toBuffer = (channels: Float32Array[]) => {
       const buffer = ctx.createBuffer(2, channels[0].length, SAMPLE_RATE);
@@ -511,11 +514,42 @@ describe('a mix between two split tracks', () => {
     for (const [id, source] of [['A', outgoing], ['B', incoming]] as const) {
       const buffer = toBuffer(source.channels);
       await mix.decks[id].load(buffer);
-      expect(await mix.decks[id].setBass(buffer, toBuffer(source.bass))).toBe(true);
+      expect(await mix.decks[id].setParts(buffer, { drums: toBuffer(source.drums), bass: toBuffer(source.bass) })).toBe(true);
     }
     mix.decks.A.setKeyLock(true);
-    mix.decks.A.seek(30);
+    mix.decks.A.seek(from);
     mix.decks.A.play(0);
+    const run = (plan: SplitPlan) => {
+      const runner = new TransitionRunner(
+        ctx,
+        mix.graph,
+        { id: 'A', player: mix.decks.A, clock: trackClock(outgoing.analysis) },
+        { id: 'B', player: mix.decks.B, clock: trackClock(incoming.analysis) },
+        plan,
+      );
+      runner.start();
+      return runner;
+    };
+    /** Renders the mix; then the level of a part (dB) between two bars of the overlap, both decks at about 124 BPM. */
+    const render = async (runner: TransitionRunner, plan: SplitPlan) => {
+      const out = await renderWithRunner(ctx, runner, [mix.decks.A, mix.decks.B]);
+      const time = (bar: number) => runner.outgoingBeatTime((plan.outgoingStartBar + bar) * 4) ?? runner.overlapEnd + ((bar - plan.overlapBars) * 240) / 124;
+      return (channel: number, start: number, end: number, band = (samples: Float32Array) => samples) => {
+        const samples = band(out.getChannelData(channel)).slice(Math.round(time(start) * SAMPLE_RATE), Math.round(time(end) * SAMPLE_RATE));
+        return 10 * Math.log10(samples.reduce((s, v) => s + v * v, 0) / samples.length + 1e-12);
+      };
+    };
+    return { graph: mix.graph, run, render };
+  }
+  const lows = (samples: Float32Array) => filtfilt(samples, BUTTERWORTH4_Q.map((q) => lowpass(120, SAMPLE_RATE, q)));
+  const wholeAgain = (deck: MixGraph['decks']['A']) => {
+    for (const { eq, fader } of Object.values(deck.parts)) for (const node of [fader, ...Object.values(eq)]) expect(node.gain.value).toBeCloseTo(1, 2);
+  };
+
+  it('swaps the basslines on the planned bar and keeps the outgoing kick until its own', async () => {
+    const outgoing = song(124, [{ bars: 40, ...drums, chords: true, bass: true }]);
+    const incoming = song(124, [{ bars: 16, kick: true, hats: true }, { bars: 24, ...drums, chords: true, bass: true }]);
+    const { graph, run, render } = await setUp(outgoing, incoming, 30, 70);
     const planned = planTransition({
       outgoing: { analysis: outgoing.analysis, trackTime: 30, rate: 1, semitones: 0 },
       incoming: { analysis: incoming.analysis },
@@ -524,34 +558,63 @@ describe('a mix between two split tracks', () => {
     const [swap, kick] = [plan.bassSwapBar, plan.kickSwapBar!];
     expect(kick).toBeGreaterThanOrEqual(swap + 2);
 
-    const runner = new TransitionRunner(
-      ctx,
-      mix.graph,
-      { id: 'A', player: mix.decks.A, clock: trackClock(outgoing.analysis) },
-      { id: 'B', player: mix.decks.B, clock: trackClock(incoming.analysis) },
-      plan,
-    );
-    runner.start();
+    const runner = run(plan);
     const time = (bar: number) => runner.outgoingBeatTime((plan.outgoingStartBar + bar) * 4)!;
     // One LOW knob per deck: it follows the bassline.
     expect(runner.laneValues(time(swap + 1))).toMatchObject({ outgoing: { low: -Infinity }, incoming: { low: expect.any(Number) } });
     expect(runner.laneValues(time(swap + 1)).incoming.low).toBeGreaterThan(-3);
     expect(runner.laneValues(time(swap + 1)).incoming).not.toHaveProperty('bass');
 
-    const out = await renderWithRunner(ctx, runner, [mix.decks.A, mix.decks.B]);
-    const level = (channel: number, from: number, to: number) => {
-      const samples = out.getChannelData(channel).slice(Math.round(time(from) * SAMPLE_RATE), Math.round(time(to) * SAMPLE_RATE));
-      return 10 * Math.log10(samples.reduce((s, v) => s + v * v, 0) / samples.length + 1e-12);
-    };
-    const playing = (from: number, to: number) => [0, 1, 2, 3].map((channel) => level(channel, from, to) > -45);
+    const level = await render(runner, plan);
+    const playing = (from: number, to: number) => [level(0, from, to, lows), level(3, from, to, lows), level(1, from, to), level(4, from, to)].map((db) => db > -45);
     //                                  kick A, kick B, bass A, bass B
     expect(playing(swap - 2, swap - 0.25)).toEqual([true, false, true, false]);
     expect(playing(swap, kick - 0.25)).toEqual([true, false, false, true]);
     expect(playing(kick, plan.overlapBars)).toEqual([false, true, false, true]);
     // The kick doesn't so much as dip when the basslines swap.
-    expect(Math.abs(level(0, swap, swap + 1) - level(0, swap - 1, swap))).toBeLessThan(0.5);
+    expect(Math.abs(level(0, swap, swap + 1, lows) - level(0, swap - 1, swap, lows))).toBeLessThan(0.5);
     // The deck that left is whole again for its next track.
-    const { eq, bass } = mix.graph.decks.A;
-    for (const node of [eq.low, bass.eq.low, bass.fader]) expect(node.gain.value).toBeCloseTo(1, 2);
+    wholeAgain(graph.decks.A);
   }, 180000);
+
+  describe('with only the drums of both', async () => {
+    const outgoing = song(124, [{ bars: 40, ...drums, chords: true, bass: true }]);
+    const incoming = song(122, [{ bars: 4, ...drums }, { bars: 28, ...drums, chords: true, bass: true }]);
+    const clocks = [outgoing, incoming].map(({ analysis }) => trackClock(analysis));
+    const levels = await Promise.all([outgoing, incoming].map(({ channels, ...parts }) => {
+      const samples = (c: Float32Array[]) => ({ sampleRate: SAMPLE_RATE, length: c[0].length, numberOfChannels: 2, getChannelData: (i: number) => c[i] as Float32Array<ArrayBuffer> });
+      return measureLevels(samples(channels), { drums: samples(parts.drums), bass: samples(parts.bass) }, []);
+    }));
+    const from = clocks[0].timeOf(4 * 20);
+    const planned = planTransition({
+      outgoing: { analysis: outgoing.analysis, trackTime: from, rate: 1, semitones: 0 },
+      incoming: { analysis: incoming.analysis },
+    });
+    const bridge = (style: BridgeStyle) =>
+      bridgePlan(planned, { analysis: outgoing.analysis, levels: levels[0] }, { analysis: incoming.analysis, levels: levels[1] }, { style, timing: 'end', earliestBar: 21 + planned.tempo.outgoingRampBars })!;
+
+    it.each(['break', 'drums'] as const)('%s: one song stops before the other starts', async (style) => {
+      const plan = bridge(style);
+      expect(plan.bridge).toBe(style);
+      const { graph, run, render } = await setUp(outgoing, incoming, from, 60);
+      const runner = run(plan);
+      expect(runner.lockAbandoned).toBe(false);
+      const level = await render(runner, plan);
+      const [, bassA, musicA, drumsB, bassB, musicB] = [0, 1, 2, 3, 4, 5];
+      const change = plan.overlapBars;
+      const musicEnds = style === 'break' ? 0 : change;
+      // Its music plays to the end of its phrase, bar by bar, and is gone.
+      for (let bar = musicEnds - 3; bar < musicEnds - 1; bar++) expect(level(musicA, bar, bar + 0.9)).toBeGreaterThan(-45);
+      for (let bar = musicEnds; bar < change; bar++) expect(level(musicA, bar + 0.1, bar + 1)).toBeLessThan(-70);
+      // The new drums loop from the start; its music waits, then starts with its own first bar after them.
+      for (let bar = 0; bar < change; bar++) expect([level(drumsB, bar, bar + 1) > -45, level(musicB, bar, bar + 0.9) > -70]).toEqual([true, false]);
+      const first = change + 4 - plan.incomingStartBar;
+      expect(level(musicB, first + 0.1, first + 1)).toBeGreaterThan(-45);
+      // One bassline at a time.
+      const swap = plan.bassSwapBar;
+      expect([level(bassA, swap - 1, swap - 0.2) > -45, level(bassB, swap - 1, swap - 0.2) > -70]).toEqual([true, false]);
+      expect(level(bassA, swap + 0.1, swap + 1)).toBeLessThan(-70);
+      wholeAgain(graph.decks.A);
+    }, 180000);
+  });
 });

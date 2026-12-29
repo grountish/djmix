@@ -1,11 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import type { DeckState, Track } from '@/types';
-import { attachBassline, stemKey } from '@/audio/stems';
+import { attachStems, stemKey } from '@/audio/stems';
 import { getDeckAudioBuffer } from '@/audio/playbackEngine';
 import { useApp } from './AppContext';
 import { nextToSplit } from './splitOrder';
 
-export interface BasslineProgress {
+export interface StemProgress {
   done: number;
   total: number;
   paused: boolean;
@@ -13,17 +13,18 @@ export interface BasslineProgress {
   toggle: () => void;
 }
 
-const PAUSED_KEY = 'djmix.basslines.paused';
+const PAUSED_KEY = 'djmix.stems.paused';
 /** The splitter ending by itself this often in a row means it doesn't run here: no more tries. */
 const MAX_STOPS = 3;
 
 /**
- * Splits the bassline off every track of the library, one at a time in the background, and gives
- * each deck the bassline of its track: Auto then swaps only the basslines (see bassSwap.ts).
+ * Splits every track of the library into drums, bassline and the rest, one at a time in the
+ * background, and gives each deck the parts of its track: Auto then overlaps only the drums of
+ * two songs, or swaps only their basslines (see bridge.ts and bassSwap.ts).
  * Null when there is nothing to show: all done, or this computer isn't set up for it
  * (`npm run stems:setup`).
  */
-export function useBasslines(): BasslineProgress | null {
+export function useStems(): StemProgress | null {
   const { state } = useApp();
   const { tracks, queue, deckA, deckB } = state;
   const [ready, setReady] = useState(false);
@@ -71,8 +72,8 @@ export function useBasslines(): BasslineProgress | null {
       .finally(() => setBusy(false));
   }, [next, busy]);
 
-  useDeckBassline('A', deckA, known);
-  useDeckBassline('B', deckB, known);
+  useDeckStems('A', deckA, known);
+  useDeckStems('B', deckB, known);
 
   const toggle = useCallback(() => {
     setPaused((before) => {
@@ -87,8 +88,8 @@ export function useBasslines(): BasslineProgress | null {
   return { done, total: keys.length, paused, toggle };
 }
 
-/** Hands the deck its track's bassline once both are there; while it plays stretched, once it stops. */
-function useDeckBassline(id: 'A' | 'B', deck: DeckState, known: ReadonlyMap<string, boolean>): void {
+/** Hands the deck its track's parts once both are there; while it plays stretched, once it stops. */
+function useDeckStems(id: 'A' | 'B', deck: DeckState, known: ReadonlyMap<string, boolean>): void {
   const attached = useRef<AudioBuffer | null>(null);
   const { track, loading } = deck;
   const { isPlaying } = deck.playback;
@@ -96,10 +97,10 @@ function useDeckBassline(id: 'A' | 'B', deck: DeckState, known: ReadonlyMap<stri
   useEffect(() => {
     const audio = getDeckAudioBuffer(id);
     if (!track || loading || !split || !audio || attached.current === audio) return;
-    attachBassline(id, track)
+    attachStems(id, track)
       .then((ok) => {
         if (ok) attached.current = audio;
       })
-      .catch((error) => console.error('Bassline unavailable:', error));
+      .catch((error) => console.error('Stems unavailable:', error));
   }, [id, track, loading, split, isPlaying]);
 }

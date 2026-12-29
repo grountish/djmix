@@ -10,13 +10,17 @@ const IDLE_MS = 60_000;
 const PATH = [process.env.PATH, '/opt/homebrew/bin', '/usr/local/bin'].filter(Boolean).join(':');
 
 /**
- * The bassline of each track as a file of its own under userData/stems, named by the hash of the
- * track's fingerprint key. Made by stemSplitter.py in the Python environment that
+ * Each track's bassline and drums as audio files, and how loud its voices are through it, under
+ * userData/stems, named by the hash of the track's fingerprint key. Made by stemSplitter.py in the Python environment that
  * `npm run stems:setup` puts beside them; without it nothing is split and everything else works.
  */
 function stemStore(userData, { python = path.join(userData, 'stems', 'env', 'bin', 'python') } = {}) {
   const root = path.join(userData, 'stems');
-  const fileFor = (key) => path.join(root, 'bass', `${crypto.createHash('sha1').update(String(key)).digest('hex')}.flac`);
+  const filesFor = (key) => {
+    const name = crypto.createHash('sha1').update(String(key)).digest('hex');
+    return { bass: path.join(root, 'bass', `${name}.flac`), drums: path.join(root, 'drums', `${name}.flac`), voice: path.join(root, 'voice', `${name}.json`) };
+  };
+  const has = (key) => Object.values(filesFor(key)).every((file) => fs.existsSync(file));
   const waiting = new Map();
   let splitter = null;
   let idle = null;
@@ -66,8 +70,12 @@ function stemStore(userData, { python = path.join(userData, 'stems', 'env', 'bin
   return {
     ready: () => fs.existsSync(python),
     /** Those of the keys whose track has been split. */
-    have: (keys) => keys.filter((key) => fs.existsSync(fileFor(key))),
-    read: (key) => (fs.existsSync(fileFor(key)) ? fs.readFileSync(fileFor(key)) : null),
+    have: (keys) => keys.filter(has),
+    read(key) {
+      if (!has(key)) return null;
+      const { bass, drums, voice } = filesFor(key);
+      return { bass: fs.readFileSync(bass), drums: fs.readFileSync(drums), voice: JSON.parse(fs.readFileSync(voice, 'utf-8')) };
+    },
     /** Splits one track; resolves with {ok} or {ok: false, error}, never rejects. */
     split: (key, file) =>
       new Promise((resolve) => {
@@ -75,7 +83,7 @@ function stemStore(userData, { python = path.join(userData, 'stems', 'env', 'bin
         splitter ??= start();
         const id = nextId++;
         waiting.set(id, { resolve, child: splitter });
-        splitter.stdin.write(`${JSON.stringify({ id, file, out: fileFor(key) })}\n`);
+        splitter.stdin.write(`${JSON.stringify({ id, file, ...filesFor(key) })}\n`);
       }),
     stop,
   };

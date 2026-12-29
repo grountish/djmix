@@ -5,7 +5,7 @@ import { scheduleEchoOut, setFx } from '../engine/fx';
 import { type DeckId, type EqBand, getChannelFx, type MixGraph, setCrossfaderPosition, setParamSmooth } from '../engine/mixGraph';
 import { STRETCH_LEAD } from '../engine/stretch';
 import { loopedTrackBar } from './mixPoints';
-import type { SplitPlan } from './bassSwap';
+import type { PartLane, SplitPlan } from './splitPlan';
 import { eqDbToGain, interpolate, type Lane, type LaneControl, type LaneTarget, laneValueAt } from './templates';
 
 export interface RunnerDeck {
@@ -104,7 +104,8 @@ export class TransitionRunner {
     this.startBeat = startBeat;
 
     setCrossfaderPosition(this.graph, 0);
-    for (const lane of this.plan.bassLanes ?? []) this.scheduleBassline(lane, startBeat);
+    if (this.plan.echoOutBar !== undefined) this.ringOut(startBeat + this.plan.echoOutBar * 4);
+    for (const lane of this.plan.partLanes ?? []) this.schedulePart(lane, startBeat);
     for (const lane of this.plan.lanes) this.scheduleLane(lane, startBeat);
     if (this.plan.kind === 'cut') {
       const beat = this.outgoingBeats.get(startBeat + 1)! - this.incomingStart;
@@ -124,7 +125,9 @@ export class TransitionRunner {
     for (const lane of this.plan.lanes) values[lane.target][lane.control] = laneValueAt(lane, bar);
     // One LOW knob for kick and bassline: it shows the bassline, and leaves the mix there when
     // the user takes over.
-    for (const lane of this.plan.bassLanes ?? []) values[lane.target].low = laneValueAt(lane, bar);
+    for (const lane of this.plan.partLanes ?? []) {
+      if (lane.part === 'bass') values[lane.target].low = 20 * Math.log10(laneValueAt(lane, bar));
+    }
     return values;
   }
 
@@ -242,7 +245,9 @@ export class TransitionRunner {
    * while repeats are left, the deck is sent back to the loop's start (a 'jump').
    */
   private startIncoming(startBeat: number, endBeat: number): void {
-    const { player, clock } = this.incoming;
+    const { player } = this.incoming;
+    const lag = this.plan.incomingLagBeats ?? 0;
+    const clock: BeatClock = { timeOf: (beat) => this.incoming.clock.timeOf(beat + lag), beatAt: (time) => this.incoming.clock.beatAt(time) - lag };
     const loop = this.plan.incomingLoop;
     const firstBeat = this.plan.incomingStartBar * 4;
     const overlapBeats = endBeat - startBeat;
@@ -288,14 +293,14 @@ export class TransitionRunner {
     let j = overlapBeats;
     let time = this.overlapEnd;
     const from = rate;
+    // A loop may wrap for the last time right here, or later on its way.
+    const change = (rate: number) => this.queues.incoming.push(wrapsAt(j) ? { at: time, kind: 'jump', trackTime: clock.timeOf(trackBeat(j)), rate } : { at: time, kind: 'rate', rate });
     for (let n = 0; n < rampBeats; n++, j++) {
       rate = from * Math.pow(incomingFinalRate / from, (n + 1) / rampBeats);
-      this.queues.incoming.push({ at: time, kind: 'rate', rate });
+      change(rate);
       time += beatLength(j) / rate;
     }
-    if (rampBeats === 0 && Math.abs(rate - incomingFinalRate) > RATE_EPSILON) {
-      this.queues.incoming.push({ at: time, kind: 'rate', rate: incomingFinalRate });
-    }
+    if (rampBeats === 0 && (wrapsAt(j) || Math.abs(rate - incomingFinalRate) > RATE_EPSILON)) change(incomingFinalRate);
     this.finishTime = time;
   }
 
@@ -303,7 +308,7 @@ export class TransitionRunner {
     const id = this.outgoing.id;
     this.outgoing.player.pause();
     const deck = this.graph.decks[id];
-    for (const node of [deck.fader, deck.bass.fader, ...Object.values(deck.eq), ...Object.values(deck.bass.eq)]) {
+    for (const node of [deck.fader, ...Object.values(deck.parts).flatMap(({ eq, fader }) => [fader, ...Object.values(eq)])]) {
       setParamSmooth(node.gain, 1, this.ctx);
     }
     setParamSmooth(deck.filter.lowpass.frequency, this.ctx.sampleRate / 2, this.ctx);
@@ -357,20 +362,30 @@ export class TransitionRunner {
     param.linearRampToValueAtTime(opening, done);
   }
 
-  /** A band moves on both parts of a split track; the lows only on the kick's when the bassline has its own lanes. */
+  /** A band moves on all parts of a split track, except the lows on a bassline that has its own lane. */
   private bandParams(target: LaneTarget, band: EqBand): AudioParam[] {
-    const { eq, bass } = this.graph.decks[this.deckFor(target).id];
-    return band === 'low' && this.plan.bassLanes ? [eq.low.gain] : [eq[band].gain, bass.eq[band].gain];
+    const { drums, bass, music } = this.graph.decks[this.deckFor(target).id].parts;
+    const parts = band === 'low' && this.plan.partLanes ? [drums, music] : [drums, bass, music];
+    return parts.map(({ eq }) => eq[band].gain);
   }
 
-  /** The bassline's own lane; a LOW knob turned by hand no longer holds it down. */
-  private scheduleBassline(lane: Lane, startBeat: number): void {
-    const { bass } = this.graph.decks[this.deckFor(lane.target).id];
-    const now = this.ctx.currentTime;
-    this.automated.push(bass.eq.low.gain);
-    bass.eq.low.gain.cancelAndHoldAtTime(now);
-    this.easeToOpening(bass.eq.low.gain, 1, now, now + OPENING_SECONDS + OPENING_MARGIN);
-    this.scheduleParam(lane, startBeat, bass.fader.gain, eqDbToGain);
+  /** A lane of one part; a LOW knob turned by hand no longer holds a bassline down. */
+  private schedulePart(lane: PartLane, startBeat: number): void {
+    const { eq, fader } = this.graph.decks[this.deckFor(lane.target).id].parts[lane.part];
+    if (lane.control === 'low') return this.scheduleParam(lane, startBeat, eq.low.gain, eqDbToGain);
+    if (lane.part === 'bass') {
+      const now = this.ctx.currentTime;
+      this.automated.push(eq.low.gain);
+      eq.low.gain.cancelAndHoldAtTime(now);
+      this.easeToOpening(eq.low.gain, 1, now, now + OPENING_SECONDS + OPENING_MARGIN);
+    }
+    this.scheduleParam(lane, startBeat, fader.gain, (v) => v);
+  }
+
+  /** The last beat before `beat` rings on in an echo. */
+  private ringOut(beat: number): void {
+    const at = this.outgoingBeats.get(beat)!;
+    this.echoOut = scheduleEchoOut(getChannelFx(this.graph, this.outgoing.id), at, 60 / (this.outgoingBeats.get(beat + 1)! - at));
   }
 
   private scheduleLane(lane: Lane, startBeat: number): void {

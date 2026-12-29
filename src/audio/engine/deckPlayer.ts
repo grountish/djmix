@@ -42,8 +42,8 @@ interface Voice {
  * With key lock it plays through a time-stretcher that keeps pitch, optionally shifted by
  * whole semitones. Both paths follow the same anchors.
  *
- * With key lock, a track whose bassline is known (see setBass) plays as two parts, on two
- * outputs: the bassline and all the rest. They add up to the track.
+ * With key lock, a track whose drums and bassline are known (see setParts) plays as three parts,
+ * on three outputs: the drums, the bassline and the music, all the rest. They add up to the track.
  */
 export class DeckPlayer {
   private buffer: AudioBuffer | null = null;
@@ -55,8 +55,8 @@ export class DeckPlayer {
   private stretchRunning = false;
   /** Sits behind the stretcher: an immediate stop mutes it here, since parking it lands late. */
   private gate: GainNode | null = null;
-  /** Lets the stretcher's bass channels through; shut for a track that isn't split. */
-  private bassGate: GainNode | null = null;
+  /** Lets the stretcher's bass and music channels through; shut for a track that isn't split. */
+  private partsGate: GainNode[] = [];
   private split = false;
   /** Loads run one after another so two quick loads can't mix their audio. */
   private loading: Promise<void> = Promise.resolve();
@@ -76,7 +76,7 @@ export class DeckPlayer {
     private readonly ctx: BaseAudioContext,
     private readonly output: AudioNode,
     private readonly createStretch?: StretchFactory,
-    private readonly bassOutput?: AudioNode,
+    private readonly partOutputs?: Record<'bass' | 'music', AudioNode>,
   ) {}
 
   get audioBuffer(): AudioBuffer | null {
@@ -106,7 +106,7 @@ export class DeckPlayer {
     return this.anchorAt(this.ctx.currentTime).rate;
   }
 
-  /** Whether the bassline plays as its own part (with key lock on). */
+  /** Whether the track plays in parts (with key lock on). */
   get isSplit(): boolean {
     return this.split;
   }
@@ -119,68 +119,74 @@ export class DeckPlayer {
       if (!this.createStretch) return;
 
       if (!this.stretch) await this.connectStretch(this.createStretch);
-      this.openBass(false);
+      this.openParts(false);
       await this.replaceStretchAudio([0, 1].map((c) => channelOf(buffer, c).slice()));
     });
     return this.loading;
   }
 
   /**
-   * Splits the loaded track in two: `bass` is its bassline, sample for sample in step with it,
-   * and is taken out of the rest. The two go through the stretcher as channels of one signal,
-   * which keeps them in phase, so they still add up to the track. False when `track` isn't the
-   * loaded one (any more), or when the stretcher is playing it already.
+   * Splits the loaded track in three: its drums, its bassline, sample for sample in step with it,
+   * and the rest without them. They go through the stretcher as channels of one signal, which
+   * keeps them in phase, so they still add up to the track. False when `track` isn't the loaded
+   * one (any more), or when the stretcher is playing it already.
    */
-  setBass(track: AudioBuffer, bass: AudioBuffer): Promise<boolean> {
+  setParts(track: AudioBuffer, parts: Record<'drums' | 'bass', AudioBuffer>): Promise<boolean> {
     const done = this.loading.then(async () => {
-      const ready = () => this.buffer === track && !!this.stretch && !!this.bassGate && !this.stretchRunning;
-      const parts: Float32Array[][] = [[], []];
+      const ready = () => this.buffer === track && !!this.stretch && this.partsGate.length > 0 && !this.stretchRunning;
+      const channels: Float32Array[] = [];
       for (const c of [0, 1]) {
         if (!ready()) return false;
-        const [rest, low] = [channelOf(track, c).slice(), new Float32Array(track.length)];
-        low.set(channelOf(bass, c).subarray(0, track.length));
-        for (let i = 0; i < rest.length; i++) rest[i] -= low[i];
-        parts[0].push(rest);
-        parts[1].push(low);
-        // Tens of milliseconds of work each: the mix's own timers get their turn in between.
-        await new Promise((resolve) => setTimeout(resolve));
+        const music = channelOf(track, c).slice();
+        for (const [at, part] of [[c, parts.drums], [2 + c, parts.bass]] as const) {
+          const samples = new Float32Array(track.length);
+          samples.set(channelOf(part, c).subarray(0, track.length));
+          for (let i = 0; i < samples.length; i++) music[i] -= samples[i];
+          channels[at] = samples;
+          // Tens of milliseconds of work each: the mix's own timers get their turn in between.
+          await new Promise((resolve) => setTimeout(resolve));
+        }
+        channels[4 + c] = music;
       }
       if (!ready()) return false;
-      this.openBass(true);
-      await this.replaceStretchAudio(parts.flat());
+      this.openParts(true);
+      await this.replaceStretchAudio(channels);
       return true;
     });
     this.loading = done.then(() => undefined);
     return done;
   }
 
-  /** Stretcher → gate → the rest on `output`, and the bassline on `bassOutput` when there is one. */
+  /** Stretcher → gate → the drums (or the whole track) on `output`, bassline and music on their own. */
   private async connectStretch(create: StretchFactory): Promise<void> {
-    const { ctx, bassOutput } = this;
-    this.stretch = await create(ctx, bassOutput ? 4 : 2);
+    const { ctx, partOutputs } = this;
+    this.stretch = await create(ctx, partOutputs ? 6 : 2);
     this.gate = ctx.createGain();
     this.stretch.connect(this.gate);
-    if (!bassOutput) {
+    if (!partOutputs) {
       this.gate.connect(this.output);
       return;
     }
-    const channels = ctx.createChannelSplitter(4);
+    const channels = ctx.createChannelSplitter(6);
     this.gate.connect(channels);
-    this.bassGate = ctx.createGain();
-    this.bassGate.gain.value = 0;
-    this.bassGate.connect(bassOutput);
-    for (const [first, output] of [[0, this.output], [2, this.bassGate]] as const) {
+    this.partsGate = [partOutputs.bass, partOutputs.music].map((output) => {
+      const gate = ctx.createGain();
+      gate.gain.value = 0;
+      gate.connect(output);
+      return gate;
+    });
+    [this.output, ...this.partsGate].forEach((output, part) => {
       const stereo = ctx.createChannelMerger(2);
-      channels.connect(stereo, first, 0);
-      channels.connect(stereo, first + 1, 1);
+      channels.connect(stereo, 2 * part, 0);
+      channels.connect(stereo, 2 * part + 1, 1);
       stereo.connect(output);
-    }
+    });
   }
 
-  /** Without a bass part the stretcher repeats the track on the bass channels: they stay shut. */
-  private openBass(split: boolean): void {
+  /** Without parts the stretcher repeats the track on their channels: they stay shut. */
+  private openParts(split: boolean): void {
     this.split = split;
-    if (this.bassGate) this.bassGate.gain.value = split ? 1 : 0;
+    for (const gate of this.partsGate) gate.gain.value = split ? 1 : 0;
   }
 
   private async replaceStretchAudio(channels: Float32Array[]): Promise<void> {

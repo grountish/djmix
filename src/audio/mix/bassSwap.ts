@@ -1,22 +1,10 @@
 import type { AudioAnalysis } from '../analysis/types';
+import type { SplitTrack } from './bridge';
 import { loopedTrackBar } from './mixPoints';
 import type { TransitionPlan } from './planner';
-import { BASS_SWAP_BARS, KILL, type Lane, laneValueAt } from './templates';
-import { trackClock } from './trackClock';
-
-/** A plan, with what is added to it when kick and bassline swap on their own. */
-export type SplitPlan = TransitionPlan & {
-  /** Overlap bar where the kicks swap; `bassSwapBar` is then where the basslines do. */
-  kickSwapBar?: number;
-  /** The LOW lanes of the two basslines; those among `lanes` then move only the kicks. */
-  bassLanes?: Lane[];
-};
-
-/** How loud a bassline is through its track: mean power per window of 1 / `rate` seconds. */
-export interface Bassline {
-  rate: number;
-  power: Float32Array;
-}
+import type { PartLane, SplitPlan } from './splitPlan';
+import { BASS_SWAP_BARS, eqDbToGain, KILL, type Lane, laneValueAt } from './templates';
+import { barLevels, loudLevel } from './trackLevels';
 
 /** Shorter blends hand everything over at once. */
 const MIN_OVERLAP_BARS = 8;
@@ -31,7 +19,7 @@ const BASS_PRESENT_DB = 15;
 const MIN_BASSLINE_DB = -50;
 
 /**
- * For two tracks whose basslines play as their own parts (see DeckPlayer.setBass): kick and
+ * For two tracks whose basslines play as their own parts (see DeckPlayer.setParts): kick and
  * bassline each swap when it suits them, from the planned swap on and at the latest half-way from
  * there to the end of the blend, before the outgoing track is filtered and faded out.
  *
@@ -53,31 +41,15 @@ export function swapBasslineOnly(plan: TransitionPlan, outgoing: AudioAnalysis, 
     bassSwapBar,
     kickSwapBar,
     lanes: [...plan.lanes.filter((lane) => lane.control !== 'low'), ...swapAt(kickSwapBar)],
-    bassLanes: swapAt(bassSwapBar),
+    partLanes: swapAt(bassSwapBar).map(basslineLane),
   };
 }
 
 /** The bars of a track in which its bassline plays. */
-export function barsWithBass({ rate, power }: Bassline, analysis: AudioAnalysis): boolean[] {
-  const clock = trackClock(analysis);
-  const levels = analysis.bars.lowDb.map((_, bar) => {
-    const windows = power.subarray(Math.max(0, Math.round(clock.timeOf(bar * 4) * rate)), Math.max(0, Math.round(clock.timeOf(bar * 4 + 4) * rate)));
-    return 10 * Math.log10(windows.reduce((sum, p) => sum + p, 0) / Math.max(1, windows.length) + 1e-12);
-  });
-  const loud = [...levels].sort((a, b) => a - b)[Math.floor(levels.length * 0.75)] ?? -Infinity;
-  return levels.map((level) => loud > MIN_BASSLINE_DB && level > loud - BASS_PRESENT_DB);
-}
-
-/** Mean power per window of a bassline, over both channels. */
-export function measureBassline(audio: Pick<AudioBuffer, 'sampleRate' | 'length' | 'numberOfChannels' | 'getChannelData'>): Bassline {
-  const rate = 20;
-  const size = audio.sampleRate / rate;
-  const power = new Float32Array(Math.ceil(audio.length / size));
-  for (let c = 0; c < audio.numberOfChannels; c++) {
-    const samples = audio.getChannelData(c);
-    for (let i = 0; i < samples.length; i++) power[Math.floor(i / size)] += samples[i] ** 2;
-  }
-  return { rate, power: power.map((sum) => sum / (size * audio.numberOfChannels)) };
+export function barsWithBass({ analysis, levels }: SplitTrack): boolean[] {
+  const bass = barLevels(analysis, levels.bass);
+  const loud = loudLevel(bass);
+  return bass.map((level) => loud > MIN_BASSLINE_DB && level > loud - BASS_PRESENT_DB);
 }
 
 /** Whole groups of four bars, or two where there is no room for four: a kick never changes on an odd bar. */
@@ -129,4 +101,9 @@ function silentUntil(lane: Lane, bar: number): Lane {
       ...lane.points.filter((point) => point.bar > bar),
     ],
   };
+}
+
+/** A LOW lane as one of the whole bassline, whatever of it lies above the low band. */
+function basslineLane(lane: Lane): PartLane {
+  return { ...lane, part: 'bass', control: 'fader', points: lane.points.map(({ bar, value }) => ({ bar, value: eqDbToGain(value) })) };
 }

@@ -34,12 +34,12 @@ export const DEFAULT_PLAN_POLICY: PlanPolicy = {
 /** Compatibility below this is reported as a clash. */
 const KEY_CLASH_SCORE = 0.5;
 /** Bars of lead time on top of the tempo ramp, so everything can be scheduled ahead. */
-const SCHEDULING_LEAD_BARS = 1;
+export const SCHEDULING_LEAD_BARS = 1;
 /**
  * Mix now starts as soon as the decks can be told: seconds before the first change, comfortably
  * past the stretcher's lead (see SEND_AHEAD in runner.ts).
  */
-const NOW_LEAD_SECONDS = 0.6;
+export const NOW_LEAD_SECONDS = 0.6;
 /** Mix now: how much steeper than `rampPerBar` a ramp may get to be done by the bass swap. */
 const MAX_RAMP_STEEPNESS = 2;
 

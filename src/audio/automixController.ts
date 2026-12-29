@@ -4,8 +4,11 @@ import type { DeckId } from './engine/mixGraph';
 import type { MixStyle, MixTiming } from './mix/mixPoints';
 import { planTransition, type PlanPolicy, type TransitionPlan } from './mix/planner';
 import { type LaneValues, TransitionRunner } from './mix/runner';
-import { barsWithBass, type SplitPlan, swapBasslineOnly } from './mix/bassSwap';
-import { deckBassline } from './stems';
+import { barsWithBass, swapBasslineOnly } from './mix/bassSwap';
+import { bridgePlan, type BridgeStyle, songsClash, type SplitTrack } from './mix/bridge';
+import { NOW_LEAD_SECONDS, SCHEDULING_LEAD_BARS } from './mix/planner';
+import type { SplitPlan } from './mix/splitPlan';
+import { deckLevels } from './stems';
 import { trackClock } from './mix/trackClock';
 import { getDeckPlayer, trackDeckTime } from './playbackEngine';
 
@@ -31,6 +34,8 @@ export interface MixChoices {
   /** Outgoing bar for the overlap to start on (see MixPointInput). */
   startBar?: number;
   style?: MixStyle;
+  /** Between songs that would talk over each other, only the drums overlap. Absent or null: they blend. */
+  bridge?: BridgeStyle | null;
   /** Tempo the set is held at, BPM; null or absent: each track its own. */
   holdBpm?: number | null;
 }
@@ -89,9 +94,20 @@ export function previewTransition(
   choices: MixChoices = {},
 ): SplitPlan | null {
   const plan = planFromDecks(outgoingId, outgoing, incoming, timing, choices);
-  if (!plan || !getDeckPlayer('A').isSplit || !getDeckPlayer('B').isSplit) return plan;
-  const bassline = deckBassline(outgoingId === 'A' ? 'B' : 'A');
-  return swapBasslineOnly(plan, outgoing, bassline && barsWithBass(bassline, incoming));
+  const from = splitTrack(outgoingId, outgoing);
+  const to = splitTrack(outgoingId === 'A' ? 'B' : 'A', incoming);
+  if (!plan || !from || !to) return plan;
+  const player = getDeckPlayer(outgoingId);
+  const barsAhead = timing === 'now' ? (NOW_LEAD_SECONDS * outgoing.bpm * player.currentRate) / 240 : plan.tempo.outgoingRampBars + SCHEDULING_LEAD_BARS;
+  const earliestBar = trackClock(outgoing).beatAt(player.currentTime()) / 4 + barsAhead;
+  const bridge = choices.bridge && songsClash(plan, from, to) ? bridgePlan(plan, from, to, { style: choices.bridge, timing, earliestBar, startBar: choices.startBar }) : null;
+  return bridge ?? swapBasslineOnly(plan, outgoing, barsWithBass(to));
+}
+
+/** The track a deck plays in parts, with how loud each of them is; null when it isn't split. */
+function splitTrack(deck: DeckId, analysis: AudioAnalysis): SplitTrack | null {
+  const levels = getDeckPlayer(deck).isSplit ? deckLevels(deck) : undefined;
+  return levels ? { analysis, levels } : null;
 }
 
 function planFromDecks(
@@ -242,8 +258,20 @@ export function cancelTransition(): { incomingId: DeckId; incomingStarted: boole
   return { incomingId, incomingStarted: runner.incomingStarted(getMixGraph().ctx.currentTime) };
 }
 
+/** "Drum break at bar 109: only drums and bass for 8 bars, next track in from its bar 1 · 124.0 BPM · 8A→8A". */
+function describeBridge(plan: SplitPlan): string {
+  const at = plan.outgoingStartBar + 1;
+  const what =
+    plan.bridge === 'break'
+      ? `drum break at bar ${at}: only drums and bass for ${plan.overlapBars} bars, then the next track from its bar ${plan.incomingStartBar + 1}`
+      : `drums first at bar ${at}: the next track's drums under the last ${plan.overlapBars} bars, then all of it from its bar ${plan.incomingStartBar + 1}`;
+  const warnings = plan.warnings.length ? ` · ⚠ ${plan.warnings.join('; ')}` : '';
+  return `${what} · ${plan.tempo.meetBpm.toFixed(1)} BPM · ${plan.harmonic.outgoingKey}→${plan.harmonic.incomingKey}${warnings}`;
+}
+
 /** The plan in one line, without a lead-in: "32-bar blend at bar 97, … · 124.0 BPM · 8A→8A". */
 export function describePlan(plan: SplitPlan): string {
+  if (plan.bridge) return describeBridge(plan);
   const tempo = `${plan.tempo.meetBpm.toFixed(1)} BPM`;
   const keys = `${plan.harmonic.outgoingKey}→${plan.harmonic.incomingKey}`;
   const shift = plan.incomingSemitones ? ` (${plan.incomingSemitones > 0 ? '+' : ''}${plan.incomingSemitones} st)` : '';

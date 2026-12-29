@@ -8,7 +8,7 @@ interface Answer { ok: boolean; error?: string; stopped?: boolean }
 interface StemStore {
   ready(): boolean;
   have(keys: string[]): string[];
-  read(key: string): Uint8Array | null;
+  read(key: string): { bass: Uint8Array; drums: Uint8Array; voice: { rate: number; db: number[] } } | null;
   split(key: string, file: string): Promise<Answer>;
   stop(): void;
 }
@@ -16,21 +16,24 @@ const { stemStore } = createRequire(import.meta.url)('../electron/stems.cjs') as
   stemStore: (userData: string, options: { python: string }) => StemStore;
 };
 
-/** Stands in for Python: writes the track's name as its bassline, fails on "broken", dies on "fatal". */
+/** Stands in for Python: writes the track's name into its parts, fails on "broken", dies on "fatal". */
 const SPLITTER = `#!${process.execPath}
 const fs = require('fs'), path = require('path');
 fs.appendFileSync(path.join(__dirname, 'starts'), 'x');
 require('readline').createInterface({ input: process.stdin }).on('line', (line) => {
-  const { id, file, out } = JSON.parse(line);
+  const { id, file, bass, drums, voice } = JSON.parse(line);
   if (file === 'fatal') { console.error('out of memory'); process.exit(3); }
   if (file === 'broken') return console.log(JSON.stringify({ id, ok: false, error: 'not a track' }));
-  fs.mkdirSync(path.dirname(out), { recursive: true });
-  fs.writeFileSync(out, file);
+  const write = (to, text) => { fs.mkdirSync(path.dirname(to), { recursive: true }); fs.writeFileSync(to, text); };
+  write(bass, 'bass of ' + file);
+  write(drums, 'drums of ' + file);
+  // Only its bassline: a track split before there was more to split off.
+  if (file !== 'old.mp3') write(voice, JSON.stringify({ rate: 20, db: [-20, -30] }));
   console.log(JSON.stringify({ id, ok: true, seconds: 1 }));
 });
 `;
 
-describe('the bassline store', () => {
+describe('the stem store', () => {
   let dir: string;
   let stems: StemStore;
   beforeEach(() => {
@@ -49,8 +52,18 @@ describe('the bassline store', () => {
     expect(stems.read('one|1|60')).toBeNull();
     expect(await Promise.all([stems.split('one|1|60', 'one.mp3'), stems.split('two|2|60', 'two.mp3')])).toMatchObject([{ ok: true }, { ok: true }]);
     expect(stems.have(['one|1|60', 'three', 'two|2|60'])).toEqual(['one|1|60', 'two|2|60']);
-    expect(Buffer.from(stems.read('two|2|60')!).toString()).toBe('two.mp3');
+    const { bass, drums, voice } = stems.read('two|2|60')!;
+    expect([bass, drums].map((part) => Buffer.from(part).toString())).toEqual(['bass of two.mp3', 'drums of two.mp3']);
+    expect(voice).toEqual({ rate: 20, db: [-20, -30] });
     expect(readFileSync(path.join(dir, 'starts'), 'utf-8')).toBe('x');
+  });
+
+  it('splits a track again that lacks a part', async () => {
+    await stems.split('old', 'old.mp3');
+    expect(stems.have(['old'])).toEqual([]);
+    expect(stems.read('old')).toBeNull();
+    await stems.split('old', 'new.mp3');
+    expect(stems.have(['old'])).toEqual(['old']);
   });
 
   it('reports a track that fails, goes on with the next, and starts again after a crash', async () => {

@@ -60,9 +60,10 @@ import {
 import { cancelTransition, describePlan, formatCountdown, startAutomixTransition } from '@/audio/automixController';
 import { orderSet, sequencerTrackFromAnalysis, type TempoDirection } from '@/audio/mix/sequencer';
 import type { MixStyle, MixTiming } from '@/audio/mix/mixPoints';
+import type { SplitPlan } from '@/audio/mix/splitPlan';
 import { holdRate } from '@/audio/mix/tempoPlan';
 import { crossfaderGainsFor } from '@/audio/engine/crossfaderCurve';
-import type { TransitionPlan } from '@/audio/mix/planner';
+import { BRIDGE_STYLES, type BridgeStyle } from '@/audio/mix/bridge';
 import { eqDbToGain } from '@/audio/mix/templates';
 import { eqGainToKnob } from '@/audio/engine/curves';
 import { installTestBridge } from '@/testBridge';
@@ -79,7 +80,7 @@ export interface NextMix {
   timing: MixTiming;
   /** True while this plan is being played. */
   live: boolean;
-  plan: TransitionPlan;
+  plan: SplitPlan;
 }
 
 /** The user's choice of outgoing bar for the next mix to start on, for one track. */
@@ -116,6 +117,8 @@ export interface AppState {
     direction: TempoDirection;
     /** How automix and Mix now mix: a blend, or with the incoming intro held on a loop. */
     style: MixStyle;
+    /** Songs that would talk over each other aren't blended: only their drums overlap. Null: they are. */
+    bridge: BridgeStyle | null;
     /** The mix coming up (Auto's, or what Mix now would do), or the one running. */
     next: NextMix | null;
     startBar: MixStartBar | null;
@@ -157,7 +160,7 @@ type Action =
   | { type: 'SET_AUTOMIX_ACTIVE_DECK'; deck: 'A' | 'B' | null }
   | { type: 'SET_AUTOMIX_STATUS'; status: string | null }
   | { type: 'SET_AUTOMIX_DIRECTION'; direction: TempoDirection }
-  | { type: 'SET_MIX_STYLE'; style: MixStyle }
+  | { type: 'SET_MIX_STYLE'; style: MixStyle; bridge: BridgeStyle | null }
   | { type: 'SET_QUEUE'; queue: string[] }
   | { type: 'EDIT_QUEUE'; edit: (queue: string[]) => string[] }
   | { type: 'MARK_PLAYED'; trackId: string }
@@ -208,6 +211,7 @@ const initialState: AppState = {
     status: null,
     direction: 'up',
     style: mixerPrefs.mixStyle,
+    bridge: mixerPrefs.bridge,
     next: null,
     startBar: null,
   },
@@ -458,7 +462,7 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, automix: { ...state.automix, direction: action.direction } };
 
     case 'SET_MIX_STYLE':
-      return { ...state, automix: { ...state.automix, style: action.style } };
+      return { ...state, automix: { ...state.automix, style: action.style, bridge: action.bridge } };
 
     case 'SET_AUTOMIX_NEXT':
       return { ...state, automix: { ...state.automix, next: action.next } };
@@ -560,7 +564,7 @@ interface AppContextValue {
     /** Orders the queue for the set's direction, continuing from the playing track. */
     smartOrderQueue: () => void;
     setAutomixDirection: (direction: TempoDirection) => void;
-  setMixStyle: (style: MixStyle) => void;
+  setMixStyle: (style: MixStyle | BridgeStyle) => void;
     markPlayed: (trackId: string) => void;
     /** The upcoming transition, as the Auto DJ hook previews it. */
     setAutomixNext: (next: NextMix | null) => void;
@@ -604,7 +608,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   /** Saves the mixer preferences with `patch` applied to the ones in the store. */
   const savePrefs = useCallback((patch: Partial<MixerPrefs>) => {
     const { crossfaderCurve, syncMode, automix, hold, deckA, deckB } = stateRef.current;
-    saveMixerPrefs({ crossfader: crossfaderCurve, syncMode, mixStyle: automix.style, hold, fx: { A: deckA.fx, B: deckB.fx }, ...patch });
+    saveMixerPrefs({ crossfader: crossfaderCurve, syncMode, mixStyle: automix.style, bridge: automix.bridge, hold, fx: { A: deckA.fx, B: deckB.fx }, ...patch });
   }, []);
 
   /**
@@ -1182,7 +1186,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       // Mix now while Auto counts down means now, not at the entry chosen for Auto's own mix.
       const chosen = timing === 'now' && current.automix.enabled ? null : current.automix.startBar;
       const startBar = chosen && chosen.trackId === sourceTrackId ? chosen.bar : undefined;
-      const choices = { startBar, style: current.automix.style, holdBpm: heldBpm(current) };
+      const choices = { startBar, style: current.automix.style, bridge: current.automix.bridge, holdBpm: heldBpm(current) };
       const plan = startAutomixTransition(sourceDeckId, sourceAnalysis, targetAnalysis, timing, {
         onIncomingStarted: () => {
           incomingStarted = true;
@@ -1313,9 +1317,12 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       dispatch({ type: 'SET_AUTOMIX_DIRECTION', direction });
     }, []),
 
-    setMixStyle: useCallback((style: MixStyle) => {
-      dispatch({ type: 'SET_MIX_STYLE', style });
-      savePrefs({ mixStyle: style });
+    setMixStyle: useCallback((choice: MixStyle | BridgeStyle) => {
+      const bridge = BRIDGE_STYLES.find(({ style }) => style === choice)?.style ?? null;
+      // Songs that don't get in each other's way, or can't be bridged, are blended.
+      const style = bridge ? 'blend' : (choice as MixStyle);
+      dispatch({ type: 'SET_MIX_STYLE', style, bridge });
+      savePrefs({ mixStyle: style, bridge });
     }, [savePrefs]),
 
     markPlayed: useCallback((trackId: string) => {

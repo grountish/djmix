@@ -4,21 +4,29 @@ import { type ChannelFx, createChannelFx } from './fx';
 
 export type DeckId = 'A' | 'B';
 
+/** What a split track is taken apart into (see DeckPlayer.setParts); music = voices and instruments. */
+export type TrackPart = 'drums' | 'bass' | 'music';
+export const TRACK_PARTS: readonly TrackPart[] = ['drums', 'bass', 'music'];
+
+/** The parts of a split track share the channel strip but for these, which leave them adding up to the track. */
+export interface ChannelPart {
+  input: GainNode;
+  /** 3-band isolator: each band can be cut to silence. */
+  eq: Record<EqBand, GainNode>;
+  /** For a mix to take the part out on its own; open otherwise. */
+  fader: GainNode;
+}
+
 /**
  * Persistent per-deck signal chain. Sources connect to `input`; the nodes live as long as the
  * graph, so levels survive play, pause and seek.
  */
 export interface DeckChannel {
-  /** Entry point for deck sources; also carries the loudness trim. */
+  /** Entry point for deck sources; also carries the loudness trim. The drums' when the track is split. */
   input: GainNode;
-  /** 3-band isolator: each band can be cut to silence. */
   eq: Record<EqBand, GainNode>;
-  /**
-   * The bassline of a track that was split (see DeckPlayer.setBass): it comes in here instead of
-   * through `input`, so a mix can take it out and leave the kick. Its own isolator and trim keep
-   * the two parts adding up to the track.
-   */
-  bass: { input: GainNode; eq: Record<EqBand, GainNode>; fader: GainNode };
+  /** A track that isn't split comes in whole through the drums'. */
+  parts: Record<TrackPart, ChannelPart>;
   filter: { lowpass: BiquadFilterNode; highpass: BiquadFilterNode };
   /** Channel (line) fader. */
   fader: GainNode;
@@ -64,19 +72,19 @@ export function createMixGraph(
   master.connect(destination);
 
   const createChannel = (): DeckChannel => {
-    const input = ctx.createGain();
-    const eqSum = ctx.createGain();
-    const eq = createIsolator(ctx, input, eqSum);
-    const bassInput = ctx.createGain();
-    const bassFader = ctx.createGain();
-    const bass = { input: bassInput, eq: createIsolator(ctx, bassInput, bassFader), fader: bassFader };
-    bassFader.connect(eqSum);
+    const sum = ctx.createGain();
+    const createPart = (): ChannelPart => {
+      const [input, fader] = [ctx.createGain(), ctx.createGain()];
+      fader.connect(sum);
+      return { input, eq: createIsolator(ctx, input, fader), fader };
+    };
+    const parts = { drums: createPart(), bass: createPart(), music: createPart() };
     const lowpass = biquad(ctx, 'lowpass', ctx.sampleRate / 2, FILTER_Q_DB);
     const highpass = biquad(ctx, 'highpass', 0, FILTER_Q_DB);
     const fader = ctx.createGain();
     const crossfade = ctx.createGain();
-    connectChain(eqSum, lowpass, highpass, fader, crossfade, master);
-    return { input, eq, bass, filter: { lowpass, highpass }, fader, crossfade, fx: null };
+    connectChain(sum, lowpass, highpass, fader, crossfade, master);
+    return { input: parts.drums.input, eq: parts.drums.eq, parts, filter: { lowpass, highpass }, fader, crossfade, fx: null };
   };
 
   const decks = { A: createChannel(), B: createChannel() };
@@ -86,6 +94,12 @@ export function createMixGraph(
   decks.B.crossfade.gain.value = centre.b;
 
   return { ctx, decks, master, crossfader };
+}
+
+/** Where a deck player sends the parts of a split track besides its drums. */
+export function partInputs(graph: MixGraph, deck: DeckId): Record<'bass' | 'music', AudioNode> {
+  const { bass, music } = graph.decks[deck].parts;
+  return { bass: bass.input, music: music.input };
 }
 
 /**
@@ -198,13 +212,14 @@ export function scheduleCrossfade(
 }
 
 /**
- * EQ knob position (-1 kill … 0 unity … +1 = +6 dB) for one band. LOW takes the kick and the
- * bassline together, wherever a mix had left them.
+ * EQ knob position (-1 kill … 0 unity … +1 = +6 dB) for one band, of all parts of a split track.
+ * LOW also lets in again what a mix had taken out: there is no other control to do it.
  */
 export function setEqBand(graph: MixGraph, deck: DeckId, band: EqBand, position: number): void {
-  const { eq, bass } = graph.decks[deck];
-  for (const param of [eq[band].gain, bass.eq[band].gain]) setParamSmooth(param, eqKnobToGain(position), graph.ctx);
-  if (band === 'low') setParamSmooth(bass.fader.gain, 1, graph.ctx);
+  for (const { eq, fader } of Object.values(graph.decks[deck].parts)) {
+    setParamSmooth(eq[band].gain, eqKnobToGain(position), graph.ctx);
+    if (band === 'low') setParamSmooth(fader.gain, 1, graph.ctx);
+  }
 }
 
 /** Filter knob position (-1 low-pass … 0 off … +1 high-pass). */
@@ -218,6 +233,5 @@ export function setFilter(graph: MixGraph, deck: DeckId, position: number): void
 
 /** Loudness trim in dB, applied before the EQ. */
 export function setTrim(graph: MixGraph, deck: DeckId, gainDb: number): void {
-  const { input, bass } = graph.decks[deck];
-  for (const param of [input.gain, bass.input.gain]) setParamSmooth(param, Math.pow(10, gainDb / 20), graph.ctx);
+  for (const { input } of Object.values(graph.decks[deck].parts)) setParamSmooth(input.gain, Math.pow(10, gainDb / 20), graph.ctx);
 }

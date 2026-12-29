@@ -1,6 +1,7 @@
 import { type CrossfaderSettings, CROSSFADER_CURVES, DEFAULT_CROSSFADER } from '@/audio/engine/crossfaderCurve';
 import { defaultFx, type FxSettings, sanitizeFx } from '@/audio/engine/fx';
 import { SYNC_MODES, type SyncMode } from '@/audio/engine/sync';
+import { BRIDGE_STYLES, type BridgeStyle } from '@/audio/mix/bridge';
 import { MIX_STYLES, type MixStyle } from '@/audio/mix/mixPoints';
 
 /** The tempo the user holds the set at: every track plays at `bpm` while `on`. */
@@ -22,6 +23,8 @@ export interface MixerPrefs {
   crossfader: CrossfaderSettings;
   syncMode: SyncMode;
   mixStyle: MixStyle;
+  /** How songs that would talk over each other are joined instead; null: mixed like any other. */
+  bridge: BridgeStyle | null;
   hold: TempoHold;
   fx: Record<'A' | 'B', FxSettings>;
 }
@@ -30,6 +33,7 @@ export const DEFAULT_MIXER_PREFS: MixerPrefs = {
   crossfader: { ...DEFAULT_CROSSFADER },
   syncMode: 'beat',
   mixStyle: 'blend',
+  bridge: 'break',
   hold: { on: false, bpm: 130 },
   fx: { A: defaultFx(), B: defaultFx() },
 };
@@ -59,10 +63,13 @@ function sanitize(value: unknown): MixerPrefs {
   const curve = CROSSFADER_CURVES.some((c) => c.curve === v.crossfader?.curve)
     ? v.crossfader!.curve
     : DEFAULT_CROSSFADER.curve;
+  // Preferences from before there were bridges say nothing about them: they start with the default.
+  const bridge = v.bridge === null ? null : (BRIDGE_STYLES.find((b) => b.style === v.bridge)?.style ?? DEFAULT_MIXER_PREFS.bridge);
   return {
     crossfader: { curve, reverse: v.crossfader?.reverse === true },
     syncMode: SYNC_MODES.some((m) => m.mode === v.syncMode) ? (v.syncMode as SyncMode) : DEFAULT_MIXER_PREFS.syncMode,
-    mixStyle: MIX_STYLES.some((m) => m.style === v.mixStyle) ? (v.mixStyle as MixStyle) : DEFAULT_MIXER_PREFS.mixStyle,
+    mixStyle: !bridge && MIX_STYLES.some((m) => m.style === v.mixStyle) ? (v.mixStyle as MixStyle) : DEFAULT_MIXER_PREFS.mixStyle,
+    bridge,
     hold: { on: v.hold?.on === true, bpm: clampHoldBpm(v.hold?.bpm) ?? DEFAULT_MIXER_PREFS.hold.bpm },
     fx: { A: sanitizeFx(v.fx?.A), B: sanitizeFx(v.fx?.B) },
   };

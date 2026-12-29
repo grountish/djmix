@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { AudioAnalysis, Phrase } from '../analysis/types';
-import { barsWithBass, measureBassline, swapBasslineOnly } from './bassSwap';
+import { barsWithBass, swapBasslineOnly } from './bassSwap';
 import type { TransitionPlan } from './planner';
-import { blendTemplate, KILL, type Lane, laneValueAt } from './templates';
+import { blendTemplate, eqDbToGain, KILL, type Lane, laneValueAt } from './templates';
+import { LEVEL_RATE, type TrackLevels } from './trackLevels';
 
 const phrase = (startBar: number, bars: number, hasKick = true): Phrase =>
   ({ startBar, bars, label: 'drop', hasKick, hasBass: true, energyDb: -10 });
@@ -25,9 +26,9 @@ describe('swapBasslineOnly', () => {
     const split = swapBasslineOnly(plan, analysis());
     expect(split.kickSwapBar).toBe(24);
     for (const target of ['outgoing', 'incoming'] as const) {
-      const [kick, bass, before] = [lane(split.lanes, target, 'low'), lane(split.bassLanes!, target, 'low'), lane(plan.lanes, target, 'low')];
+      const [kick, bass, before] = [lane(split.lanes, target, 'low'), lane(split.partLanes!, target, 'fader'), lane(plan.lanes, target, 'low')];
       for (const bar of [0, 8, 15.9, 16, 20, 23.9, 24, 28, 32]) {
-        expect(laneValueAt(bass, bar)).toBe(laneValueAt(before, bar));
+        expect(laneValueAt(bass, bar)).toBeCloseTo(eqDbToGain(laneValueAt(before, bar)), 1);
         if (bar >= 24) expect(laneValueAt(kick, bar)).toBe(laneValueAt(before, bar));
       }
     }
@@ -61,10 +62,10 @@ describe('swapBasslineOnly', () => {
     const plan = blend(32, 16, { incomingStartBar: 0 });
     const split = swapBasslineOnly(plan, analysis(), from(21));
     expect([split.bassSwapBar, split.kickSwapBar]).toEqual([21, 24]);
-    const [out, inc] = split.bassLanes!;
-    expect([laneValueAt(out, 20.5), laneValueAt(inc, 20.5)]).toEqual([0, KILL]);
-    expect(laneValueAt(out, 21)).toBe(KILL);
-    expect(laneValueAt(inc, 21)).toBe(laneValueAt(lane(plan.lanes, 'incoming', 'low'), 21));
+    const [out, inc] = split.partLanes!;
+    expect([laneValueAt(out, 20.5), laneValueAt(inc, 20.5)]).toEqual([1, 0]);
+    expect(laneValueAt(out, 21)).toBeCloseTo(0);
+    expect(laneValueAt(inc, 21)).toBe(eqDbToGain(laneValueAt(lane(plan.lanes, 'incoming', 'low'), 21)));
     // One that starts too late, or never, doesn't hold the old one past its fade.
     expect(swapBasslineOnly(plan, analysis(), from(40)).bassSwapBar).toBe(24);
     expect(swapBasslineOnly(plan, analysis(), from(10)).bassSwapBar).toBe(16);
@@ -85,16 +86,16 @@ describe('swapBasslineOnly', () => {
 });
 
 describe('barsWithBass', () => {
-  it('finds the bars a bassline plays in from its audio', () => {
+  it('finds the bars a bassline plays in', () => {
     // 120 BPM: a bar lasts 2 s, the first one starts at 1 s. Bass in bars 4–7 and, softer, in 10.
     const track = { ...analysis([phrase(0, 12)], Array(12).fill(-12)), bpm: 120, firstBeatTime: 1, tempo: { isConstant: true, residualMs: 0 } } as AudioAnalysis;
-    const sampleRate = 8000;
-    const samples = Float32Array.from({ length: 26 * sampleRate }, (_, i) => {
-      const bar = Math.floor((i / sampleRate - 1) / 2);
-      return (bar >= 4 && bar < 8 ? 0.3 : bar === 10 ? 0.12 : 0.001) * Math.sin(i / 20);
-    });
-    const audio = (gain: number) => ({ sampleRate, length: samples.length, numberOfChannels: 1, getChannelData: () => samples.map((v) => v * gain) });
-    expect(barsWithBass(measureBassline(audio(1)), track).flatMap((plays, bar) => (plays ? [bar] : []))).toEqual([4, 5, 6, 7, 10]);
-    expect(barsWithBass(measureBassline(audio(0.001)), track)).not.toContain(true);
+    const bass = (gain: number) =>
+      Float32Array.from({ length: 26 * LEVEL_RATE }, (_, i) => {
+        const bar = Math.floor((i / LEVEL_RATE - 1) / 2);
+        return (gain * (bar >= 4 && bar < 8 ? 0.2 : bar === 10 ? 0.08 : 0.0007)) ** 2;
+      });
+    const bars = (gain: number) => barsWithBass({ analysis: track, levels: { bass: bass(gain) } as TrackLevels });
+    expect(bars(1).flatMap((plays, bar) => (plays ? [bar] : []))).toEqual([4, 5, 6, 7, 10]);
+    expect(bars(0.001)).not.toContain(true);
   });
 });
