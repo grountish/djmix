@@ -10,6 +10,12 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — deck title shows the track in the list — DONE `d2917ab` (2026-12-29)
+
+A click on a deck's track name (`onShowTrack` in Deck.tsx, `shownTrack` in App.tsx) scrolls Browser.tsx to its row.
+Every file is free. For whoever is on the uncommitted "prepared Auto" work: Browser.tsx's react import line now also has
+`useEffect` and `useRef`; none of your lines changed.
+
 ## Session e197f950 — installed app in /Applications — DONE `1a9e1ad` (2026-12-29)
 
 `npm run install:mac` builds the working tree (uncommitted work included) and puts "DJ Mix.app" in /Applications. The
