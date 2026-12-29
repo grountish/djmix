@@ -10,9 +10,11 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — Mix now near a song's end: no voice over voice — IN PROGRESS (2026-12-29)
+## Session e197f950 — Mix now near a song's end: no voice over voice — DONE `67661cb` (2026-12-29)
 
-`mix/bridge.ts` (+ test), `recorder.ts` / "Flag mix" (its master.wav is empty in the installed app). Please stay off these.
+`mix/bridge.ts`: drums lent from an earlier part where no bridge fitted (see the end of `docs/AUTOMIX_PLAN.md`). "Flag mix"
+records from the start (`liveGraph.ts`). Every file is free. In the working copy `automixController.ts` has two more lines
+of mine in `describeBridge`, already committed; none of the uncommitted "prepared Auto" lines changed.
 
 ## Session e197f950 — short, raw mixes in the installed app — DONE `366384d` (2026-12-29)
 
