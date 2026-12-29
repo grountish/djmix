@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent } from 'react';
+import { type KeyboardEvent, type PointerEvent, useEffect, useRef, useState } from 'react';
 import type { FxSettings, FxType, FxUnit } from '@/types';
 import { FX_TYPES, type FxInfo } from '@/audio/engine/fx';
-import { amountText, lengthText, stepLength } from './fxText';
+import { amountText, lengthText, nextLength, stepLength } from './fxText';
+import { arcPath, pointAt, SWEEP } from './knobShape';
 
 interface FxStripProps {
   deck: 'A' | 'B';
@@ -21,69 +22,132 @@ const LENGTH_PIXELS = 40;
 const DRAG_PIXELS = 4;
 /** Amount per wheel notch and arrow key. */
 const AMOUNT_STEP = 0.05;
+/** How long a knob shows its amount after it has moved, before the length is back. */
+const SHOW_AMOUNT_MS = 900;
 
-const HOW_TO = 'Click: on or off · Hold: only while pressed · Drag: up for more, sideways for the length';
 const LEAVE_TITLE =
   'Takes this track out on its next beat: the last beat echoes away and the deck stops. With Auto on, the next track comes in on that bar line. Click again to take it back';
 
-/** The deck's effects: a pad for each, played with one press, and the way out in an echo. */
+/** The deck's effects: a knob and a switch for each, and the way out in an echo. */
 export function FxStrip({ deck, fx, playing, leaving, onChange, onLeave }: FxStripProps) {
-  const [hovered, setHovered] = useState<FxType | 'leave' | null>(null);
-  const info = FX_TYPES.find(({ type }) => type === hovered);
   return (
     <div className="fx-strip" role="group" aria-label={`Deck ${deck} effects`}>
-      <div className="fx-head">
-        <span className="fx-title">FX</span>
-        <span className="fx-hint">
-          {info ? (
-            <>
-              <b>
-                {info.label} {lengthText(info, fx[info.type].length, true)}
-              </b>{' '}
-              {info.hint}
-            </>
-          ) : hovered === 'leave' ? (
-            <>
-              <b>Echo out</b> The track leaves on its next beat, in an echo
-            </>
-          ) : (
-            HOW_TO
-          )}
-        </span>
-      </div>
       <div className="fx-row">
         {FX_TYPES.map((info) => (
-          <FxPad
-            key={info.type}
-            deck={deck}
-            info={info}
-            unit={fx[info.type]}
-            onChange={(patch) => onChange(info.type, patch)}
-            onHover={(over) => setHovered(over ? info.type : null)}
-          />
+          <FxControl key={info.type} deck={deck} info={info} unit={fx[info.type]} onChange={(patch) => onChange(info.type, patch)} />
         ))}
-        <button
-          className={`fx-leave ${leaving ? 'leaving' : ''}`}
-          disabled={!playing && !leaving}
-          aria-pressed={leaving}
-          title={LEAVE_TITLE}
-          onPointerEnter={() => setHovered('leave')}
-          onPointerLeave={() => setHovered(null)}
-          onClick={onLeave}>
-          <span>ECHO</span>
-          <span>OUT</span>
+        <button className={`fx-leave ${leaving ? 'leaving' : ''}`} disabled={!playing && !leaving} aria-pressed={leaving} title={LEAVE_TITLE} onClick={onLeave}>
+          Echo out
         </button>
       </div>
     </div>
   );
 }
 
-interface FxPadProps {
+interface FxControlProps {
   deck: 'A' | 'B';
   info: FxInfo;
   unit: FxUnit;
   onChange: (patch: Partial<FxUnit>) => void;
-  onHover: (over: boolean) => void;
+}
+
+/** One effect; the wheel sets its amount anywhere over it. */
+function FxControl(props: FxControlProps) {
+  const ref = useRef<HTMLDivElement>(null);
+  const latest = useRef(props);
+  latest.current = props;
+
+  // Not passive, so the page doesn't scroll under it.
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const onWheel = (e: WheelEvent) => {
+      e.preventDefault();
+      const { unit, onChange } = latest.current;
+      onChange({ amount: nudge(unit.amount, e.deltaY < 0 ? AMOUNT_STEP : -AMOUNT_STEP) });
+    };
+    el.addEventListener('wheel', onWheel, { passive: false });
+    return () => el.removeEventListener('wheel', onWheel);
+  }, []);
+
+  return (
+    <div ref={ref} className={`fx-unit ${props.unit.on ? 'on' : ''}`}>
+      <FxKnob {...props} />
+      <FxSwitch {...props} />
+    </div>
+  );
+}
+
+const SIZE = 46;
+const RADIUS = 20;
+const CENTRE = SIZE / 2;
+
+/**
+ * The ring is the amount: drag up or down (Shift for fine). The middle is the length, and a
+ * click takes the next one; while the amount moves, it reads that instead.
+ */
+function FxKnob({ deck, info, unit, onChange }: FxControlProps) {
+  const drag = useRef<{ y: number; amount: number; moved: boolean } | null>(null);
+  const showAmount = useJustChanged(unit.amount);
+  const angle = SWEEP * (unit.amount - 0.5);
+  const [dotX, dotY] = pointAt(CENTRE, CENTRE, RADIUS, angle);
+  const length = lengthText(info, unit.length, true);
+
+  const onPointerDown = (e: PointerEvent<HTMLDivElement>) => {
+    if (e.button !== 0) return;
+    e.currentTarget.setPointerCapture(e.pointerId);
+    drag.current = { y: e.clientY, amount: unit.amount, moved: false };
+  };
+  const onPointerMove = (e: PointerEvent<HTMLDivElement>) => {
+    const d = drag.current;
+    if (!d) return;
+    const up = d.y - e.clientY;
+    if (!d.moved && Math.abs(up) < DRAG_PIXELS) return;
+    d.moved = true;
+    const amount = nudge(d.amount, (up / AMOUNT_PIXELS) * (e.shiftKey ? 0.25 : 1));
+    if (amount !== unit.amount) onChange({ amount });
+  };
+  const onPointerUp = () => {
+    if (drag.current && !drag.current.moved) onChange({ length: nextLength(info, unit.length) });
+    drag.current = null;
+  };
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const patch: Record<string, Partial<FxUnit>> = {
+      ArrowUp: { amount: nudge(unit.amount, AMOUNT_STEP) },
+      ArrowDown: { amount: nudge(unit.amount, -AMOUNT_STEP) },
+      ArrowLeft: { length: stepLength(info, unit.length, -1) },
+      ArrowRight: { length: stepLength(info, unit.length, 1) },
+    };
+    if (!patch[e.key]) return;
+    e.preventDefault();
+    onChange(patch[e.key]);
+  };
+
+  return (
+    <div
+      className="fx-knob"
+      role="slider"
+      tabIndex={0}
+      aria-label={`Deck ${deck} ${info.label} amount`}
+      aria-valuemin={0}
+      aria-valuemax={100}
+      aria-valuenow={Math.round(unit.amount * 100)}
+      aria-valuetext={`${amountText(info.type, unit.amount)}, ${length}`}
+      title={`${info.label}: ${amountText(info.type, unit.amount)}, ${length}.\nDrag up or down: how much. Click: the next length`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={onPointerUp}
+      onPointerCancel={() => (drag.current = null)}
+      onKeyDown={onKeyDown}>
+      <svg viewBox={`0 0 ${SIZE} ${SIZE}`}>
+        <path className="fx-ring" d={arcPath(CENTRE, CENTRE, RADIUS, -SWEEP / 2, SWEEP / 2)} />
+        <path className="fx-value" d={arcPath(CENTRE, CENTRE, RADIUS, -SWEEP / 2, angle)} />
+        <circle className="fx-cap" cx={CENTRE} cy={CENTRE} r={14.5} />
+        <circle className="fx-dot" cx={dotX} cy={dotY} r={2.8} />
+      </svg>
+      <span className="fx-reading">{showAmount ? amountText(info.type, unit.amount) : lengthText(info, unit.length)}</span>
+    </div>
+  );
 }
 
 /** A press under way: where it started, and whether it has become more than a click. */
@@ -98,40 +162,21 @@ interface Press {
 }
 
 /**
- * One effect. Pressing it always starts it at once. Let go quickly and it stays on until the
- * next click; hold it, or drag to play its amount and length, and it is on only as long as the
- * press lasts. A drag on a pad that was on already adjusts it and leaves it on.
+ * Pressing it always starts the effect at once. Let go quickly and it stays on until the next
+ * click; hold it, or drag to play its amount and length, and it is on only as long as the press
+ * lasts. A drag on one that was on already adjusts it and leaves it on.
  */
-function FxPad({ deck, info, unit, onChange, onHover }: FxPadProps) {
-  const ref = useRef<HTMLButtonElement>(null);
+function FxSwitch({ deck, info, unit, onChange }: FxControlProps) {
   const press = useRef<Press | null>(null);
-  const [pressed, setPressed] = useState(false);
-  const latest = useRef({ unit, onChange });
-  latest.current = { unit, onChange };
-
-  // Not passive, so the page doesn't scroll under the pad.
-  useEffect(() => {
-    const el = ref.current;
-    if (!el) return;
-    const onWheel = (e: WheelEvent) => {
-      e.preventDefault();
-      const { unit, onChange } = latest.current;
-      onChange({ amount: nudge(unit.amount, e.deltaY < 0 ? AMOUNT_STEP : -AMOUNT_STEP) });
-    };
-    el.addEventListener('wheel', onWheel, { passive: false });
-    return () => el.removeEventListener('wheel', onWheel);
-  }, []);
 
   const start = (x: number, y: number) => {
     press.current = { x, y, at: performance.now(), amount: unit.amount, length: unit.length, wasOn: unit.on, dragged: false };
-    setPressed(true);
     if (!unit.on) onChange({ on: true });
   };
   const end = () => {
     const p = press.current;
     if (!p) return;
     press.current = null;
-    setPressed(false);
     const click = !p.dragged && performance.now() - p.at < CLICK_MS;
     if (p.wasOn === click) onChange({ on: false });
   };
@@ -151,65 +196,49 @@ function FxPad({ deck, info, unit, onChange, onHover }: FxPadProps) {
     const length = stepLength(info, p.length, Math.trunc(dx / LENGTH_PIXELS));
     if (amount !== unit.amount || length !== unit.length) onChange({ amount, length });
   };
-
+  const isPressKey = (e: KeyboardEvent) => e.key === ' ' || e.key === 'Enter';
   const onKeyDown = (e: KeyboardEvent<HTMLButtonElement>) => {
-    const steps: Record<string, () => void> = {
-      ArrowUp: () => onChange({ amount: nudge(unit.amount, AMOUNT_STEP) }),
-      ArrowDown: () => onChange({ amount: nudge(unit.amount, -AMOUNT_STEP) }),
-      ArrowLeft: () => onChange({ length: stepLength(info, unit.length, -1) }),
-      ArrowRight: () => onChange({ length: stepLength(info, unit.length, 1) }),
-    };
-    if (e.key === ' ' || e.key === 'Enter') {
-      e.preventDefault();
-      if (!e.repeat && !press.current) start(0, 0);
-    } else if (steps[e.key]) {
-      e.preventDefault();
-      steps[e.key]();
-    }
+    if (!isPressKey(e)) return;
+    e.preventDefault();
+    if (!e.repeat && !press.current) start(0, 0);
   };
   const onKeyUp = (e: KeyboardEvent<HTMLButtonElement>) => {
-    if (e.key !== ' ' && e.key !== 'Enter') return;
+    if (!isPressKey(e)) return;
     e.preventDefault();
     end();
   };
 
-  const index = info.lengths.indexOf(unit.length);
   return (
-    <div className="fx-unit" onPointerEnter={() => onHover(true)} onPointerLeave={() => onHover(false)}>
-      <button
-        ref={ref}
-        className={`fx-pad ${unit.on ? 'on' : ''} ${pressed ? 'pressed' : ''}`}
-        aria-pressed={unit.on}
-        aria-label={`Deck ${deck} ${info.label}`}
-        title={`${info.label}: ${info.hint}.\n${HOW_TO}. The wheel sets the amount without playing it`}
-        onPointerDown={onPointerDown}
-        onPointerMove={onPointerMove}
-        onPointerUp={end}
-        onPointerCancel={end}
-        onLostPointerCapture={end}
-        onKeyDown={onKeyDown}
-        onKeyUp={onKeyUp}
-        onBlur={end}>
-        <span className="fx-level">
-          <span style={{ height: `${unit.amount * 100}%` }} />
-        </span>
-        <span className="fx-name">{info.label}</span>
-        <span className="fx-amount">{amountText(info.type, unit.amount)}</span>
-      </button>
-      <div className="fx-length">
-        <button aria-label={`Deck ${deck} ${info.label}: shorter`} disabled={index <= 0} onClick={() => onChange({ length: stepLength(info, unit.length, -1) })}>
-          ‹
-        </button>
-        <span title={lengthText(info, unit.length, true)}>{lengthText(info, unit.length)}</span>
-        <button
-          aria-label={`Deck ${deck} ${info.label}: longer`}
-          disabled={index >= info.lengths.length - 1}
-          onClick={() => onChange({ length: stepLength(info, unit.length, 1) })}>
-          ›
-        </button>
-      </div>
-    </div>
+    <button
+      className="fx-switch"
+      aria-pressed={unit.on}
+      aria-label={`Deck ${deck} ${info.label}`}
+      title={`${info.hint}.\nClick: on or off. Hold: only while pressed; drag meanwhile, up for more, sideways for the length`}
+      onPointerDown={onPointerDown}
+      onPointerMove={onPointerMove}
+      onPointerUp={end}
+      onPointerCancel={end}
+      onLostPointerCapture={end}
+      onKeyDown={onKeyDown}
+      onKeyUp={onKeyUp}
+      onBlur={end}>
+      {info.label}
+    </button>
   );
+}
+
+/** Whether `value` has changed within the last moment. */
+function useJustChanged(value: number): boolean {
+  const last = useRef(value);
+  const [recent, setRecent] = useState(false);
+  useEffect(() => {
+    if (last.current === value) return;
+    last.current = value;
+    setRecent(true);
+    const timer = setTimeout(() => setRecent(false), SHOW_AMOUNT_MS);
+    return () => clearTimeout(timer);
+  }, [value]);
+  return recent;
 }
 
 /** An amount moved by `by`, in whole hundredths within 0–1. */

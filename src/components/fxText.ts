@@ -1,6 +1,6 @@
 import type { FxInfo, FxType } from '@/audio/engine/fx';
 
-/** An effect's length as the pads show it ("1/2", "4 bar", "2.5 s"), or in full for a hint. */
+/** An effect's length as its knob shows it ("1/2", "1 bar", "2.5 s"), or in full for a tooltip. */
 export function lengthText({ unit }: Pick<FxInfo, 'unit'>, length: number, full = false): string {
   if (unit === 'seconds') return full ? `${length} seconds` : `${length} s`;
   const bars = length / 4;
@@ -20,4 +20,9 @@ export function amountText(type: FxType, amount: number): string {
 export function stepLength({ lengths }: Pick<FxInfo, 'lengths'>, length: number, steps: number): number {
   const index = Math.max(0, lengths.indexOf(length));
   return lengths[Math.min(lengths.length - 1, Math.max(0, index + steps))];
+}
+
+/** The length after this one, round to the shortest again. */
+export function nextLength({ lengths }: Pick<FxInfo, 'lengths'>, length: number): number {
+  return lengths[(lengths.indexOf(length) + 1) % lengths.length];
 }

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { FX_TYPES } from '@/audio/engine/fx';
-import { amountText, lengthText, stepLength } from './fxText';
+import { amountText, lengthText, nextLength, stepLength } from './fxText';
 
 const info = (type: string) => FX_TYPES.find((fx) => fx.type === type)!;
 
@@ -16,8 +16,9 @@ describe('effect readouts', () => {
     expect([amountText('echo', 0.504), amountText('gate', 1), amountText('roll', 0), amountText('roll', 0.3)]).toEqual(['50%', '100%', 'full', '30%']);
   });
 
-  it('length steps stop at the ends', () => {
+  it('length steps stop at the ends; the next length after the last is the first', () => {
     const echo = info('echo');
+    expect([nextLength(echo, 0.5), nextLength(echo, 2)]).toEqual([0.75, 0.25]);
     expect([stepLength(echo, 0.5, 1), stepLength(echo, 0.5, -5), stepLength(echo, 0.5, 50)]).toEqual([0.75, 0.25, 2]);
   });
 });

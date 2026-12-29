@@ -1946,202 +1946,170 @@ select {
 
 /* Deck effects: a pad per effect, its amount rising inside it, its length underneath. */
 .fx-strip {
-  padding: 5px 8px 8px;
+  padding: 7px 8px 8px;
   border-top: 1px solid var(--line);
-}
-
-.fx-head {
-  display: flex;
-  align-items: baseline;
-  gap: 8px;
-  height: 15px;
-  font-size: 10px;
-  white-space: nowrap;
-}
-
-.fx-title {
-  font-size: 9px;
-  font-weight: 700;
-  letter-spacing: 0.6px;
-  color: var(--text-3);
-}
-
-.fx-hint {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  color: #858585;
-}
-
-.fx-hint b {
-  font-weight: 600;
-  color: var(--text);
+  container-type: inline-size;
 }
 
 .fx-row {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 0.9fr);
-  gap: 4px;
+  grid-template-columns: repeat(4, minmax(0, 1fr)) 74px;
+  align-items: center;
+  gap: 8px;
 }
 
 .fx-unit {
   display: flex;
-  flex-direction: column;
-  gap: 2px;
+  align-items: center;
+  gap: 7px;
   min-width: 0;
 }
 
-.fx-pad {
+/* The ring is the amount, the middle the length. */
+.fx-knob {
   position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: 1px;
-  height: 38px;
+  flex: none;
+  width: 46px;
+  height: 46px;
+  border-radius: 50%;
+  cursor: ns-resize;
+  touch-action: none;
+}
+
+.fx-knob svg {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.fx-ring,
+.fx-value {
+  fill: none;
+  stroke: #353535;
+  stroke-width: 3;
+  stroke-linecap: round;
+}
+
+.fx-value {
+  stroke: color-mix(in srgb, var(--deck-color) 50%, #4a4a4a);
+}
+
+.fx-cap {
+  fill: #2a2a2a;
+}
+
+.fx-dot {
+  fill: #cfcfcf;
+}
+
+.fx-reading {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 10.5px;
+  white-space: nowrap;
+  color: #bdbdbd;
+  font-variant-numeric: tabular-nums;
+  pointer-events: none;
+}
+
+.fx-knob:hover .fx-cap {
+  fill: #363636;
+}
+
+.fx-knob:hover .fx-reading,
+.fx-unit.on .fx-reading {
+  color: #fff;
+}
+
+.fx-unit.on .fx-value {
+  stroke: var(--deck-color);
+}
+
+.fx-unit.on .fx-dot {
+  fill: #fff;
+}
+
+.fx-switch {
+  flex: 1;
+  min-width: 0;
+  max-width: 90px;
+  height: 30px;
   padding: 0;
-  overflow: hidden;
-  border: 1px solid var(--line-2);
-  border-radius: 3px;
-  background: var(--panel-3);
-  color: var(--text-2);
+  border-radius: 15px;
+  font-size: 11.5px;
+  font-weight: 600;
   touch-action: none;
   user-select: none;
 }
 
-.fx-pad:hover {
-  border-color: var(--text-3);
-  color: var(--text);
+.fx-switch:active {
+  box-shadow: inset 0 0 0 1.5px #fff;
 }
 
-.fx-pad:focus-visible,
-.fx-length button:focus-visible,
-.fx-leave:focus-visible {
-  outline: 1px solid var(--deck-color);
-  outline-offset: 1px;
-}
-
-/* The amount, from the bottom up; bright while the effect runs. */
-.fx-level {
-  position: absolute;
-  inset: 4px 4px 4px auto;
-  display: flex;
-  align-items: flex-end;
-  width: 3px;
-  overflow: hidden;
-  border-radius: 2px;
-  background: #171717;
-  pointer-events: none;
-}
-
-.fx-level span {
-  width: 100%;
-  background: color-mix(in srgb, var(--deck-color) 55%, #555);
-}
-
-.fx-pad.on,
-.fx-pad.on:hover:not(:disabled) {
-  border-color: var(--deck-color);
-  background: color-mix(in srgb, var(--deck-color) 48%, var(--panel-3));
-  box-shadow: 0 0 8px color-mix(in srgb, var(--deck-color) 40%, transparent);
-  color: #fff;
-}
-
-.fx-pad.on .fx-level span {
-  background: #fff;
-}
-
-.fx-pad.pressed {
-  border-color: #fff;
-}
-
-.fx-name,
-.fx-amount {
-  position: relative;
-  pointer-events: none;
-}
-
-.fx-name {
-  font-size: 11px;
-  font-weight: 700;
-}
-
-.fx-amount {
-  font-family: var(--mono);
-  font-size: 9px;
-  opacity: 0.75;
-}
-
-.fx-length {
-  display: grid;
-  grid-template-columns: 14px minmax(0, 1fr) 14px;
-  align-items: center;
-  height: 18px;
-  overflow: hidden;
-  border: 1px solid var(--line-2);
-  border-radius: 3px;
-  background: #0f0f0f;
-}
-
-.fx-length button {
-  height: 100%;
-  padding: 0;
-  border: 0;
-  border-radius: 0;
-  background: #1c1c1c;
-  color: var(--text-2);
-  font-size: 12px;
-  line-height: 1;
-}
-
-.fx-length button:hover:not(:disabled) {
-  background: #2a2a2a;
-  color: var(--text);
-}
-
-.fx-length button:disabled {
-  color: var(--text-4);
-}
-
-.fx-length span {
-  overflow: hidden;
-  font-size: 10px;
-  text-align: center;
-  white-space: nowrap;
-  color: var(--text-2);
-  font-variant-numeric: tabular-nums;
+.fx-unit.on .fx-switch,
+.fx-unit.on .fx-switch:hover:not(:disabled) {
+  background: var(--deck-color);
+  color: #0b1016;
 }
 
 .fx-leave {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
+  height: 46px;
   padding: 0;
-  border: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
-  border-radius: 3px;
-  background: color-mix(in srgb, var(--red) 12%, var(--panel-3));
-  color: #ff8d8d;
-  font-size: 10px;
-  font-weight: 800;
-  line-height: 1.35;
-  letter-spacing: 0.7px;
-}
-
-.fx-leave:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--red) 28%, var(--panel-3));
-  color: #fff;
+  border-radius: 4px;
+  color: var(--text);
+  font-size: 11.5px;
+  font-weight: 600;
 }
 
 .fx-leave:disabled {
-  border-color: var(--line-2);
-  background: var(--panel-3);
-  color: var(--text-4);
+  color: var(--text-2);
 }
 
-.fx-leave.leaving {
+.fx-leave.leaving,
+.fx-leave.leaving:hover:not(:disabled) {
   background: var(--red);
   color: #fff;
   animation: pulse 0.5s ease-in-out infinite;
+}
+
+.fx-knob:focus-visible,
+.fx-switch:focus-visible,
+.fx-leave:focus-visible {
+  outline: 1px solid var(--deck-color);
+  outline-offset: 2px;
+}
+
+@container (max-width: 520px) {
+  .fx-row {
+    grid-template-columns: repeat(4, minmax(0, 1fr)) 42px;
+    gap: 5px;
+  }
+
+  .fx-unit {
+    gap: 4px;
+  }
+
+  .fx-knob {
+    width: 38px;
+    height: 38px;
+  }
+
+  .fx-reading {
+    font-size: 9.5px;
+  }
+
+  .fx-switch {
+    height: 26px;
+    font-size: 11px;
+  }
+
+  .fx-leave {
+    height: 38px;
+    line-height: 1.2;
+    white-space: normal;
+  }
 }
 
 /* Crossfader curve */

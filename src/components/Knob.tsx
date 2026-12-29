@@ -1,4 +1,5 @@
 import { useEffect, useRef, type KeyboardEvent, type PointerEvent } from 'react';
+import { arcPath, pointAt, SWEEP } from './knobShape';
 
 interface KnobProps {
   value: number;
@@ -17,26 +18,12 @@ interface KnobProps {
   onChange: (value: number) => void;
 }
 
-/** Degrees of travel between the end stops. */
-const SWEEP = 270;
 /** Pointer travel for the full range. */
 const DRAG_PIXELS = 160;
 /** Share of the range per wheel notch and per arrow key. */
 const STEP = 0.02;
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v));
-
-/** Point on a circle; 0° at the top, clockwise. */
-function at(cx: number, cy: number, r: number, deg: number): string {
-  const rad = (deg * Math.PI) / 180;
-  return `${(cx + r * Math.sin(rad)).toFixed(2)} ${(cy - r * Math.cos(rad)).toFixed(2)}`;
-}
-
-function arc(cx: number, cy: number, r: number, from: number, to: number): string {
-  const [a, b] = from <= to ? [from, to] : [to, from];
-  if (b - a < 0.01) return '';
-  return `M ${at(cx, cy, r, a)} A ${r} ${r} 0 ${b - a > 180 ? 1 : 0} 1 ${at(cx, cy, r, b)}`;
-}
 
 /**
  * Rotary control in the style of a mixer knob: drag up/down (Shift for fine), scroll, arrow
@@ -110,6 +97,8 @@ export function Knob({
   const angle = (v: number) => -SWEEP / 2 + (SWEEP * (v - min)) / (max - min);
   const moved = Math.abs(value - centre) > 1e-6;
   const pointerAngle = angle(value);
+  const [x1, y1] = pointAt(cx, cy, r - 12, pointerAngle);
+  const [x2, y2] = pointAt(cx, cy, r - 5.5, pointerAngle);
 
   return (
     <div
@@ -130,16 +119,10 @@ export function Knob({
       onDoubleClick={() => !disabled && onChange(centre)}
       onKeyDown={onKeyDown}>
       <svg className="knob-svg" width={size} height={size} viewBox={`0 0 ${size} ${size}`}>
-        <path className="knob-track" d={arc(cx, cy, r, -SWEEP / 2, SWEEP / 2)} />
-        {moved && <path className="knob-value" d={arc(cx, cy, r, angle(centre), pointerAngle)} style={{ stroke: killed ? 'var(--red)' : color }} />}
+        <path className="knob-track" d={arcPath(cx, cy, r, -SWEEP / 2, SWEEP / 2)} />
+        {moved && <path className="knob-value" d={arcPath(cx, cy, r, angle(centre), pointerAngle)} style={{ stroke: killed ? 'var(--red)' : color }} />}
         <circle className="knob-cap" cx={cx} cy={cy} r={r - 5} />
-        <line
-          className="knob-pointer"
-          x1={at(cx, cy, r - 12, pointerAngle).split(' ')[0]}
-          y1={at(cx, cy, r - 12, pointerAngle).split(' ')[1]}
-          x2={at(cx, cy, r - 5.5, pointerAngle).split(' ')[0]}
-          y2={at(cx, cy, r - 5.5, pointerAngle).split(' ')[1]}
-        />
+        <line className="knob-pointer" x1={x1} y1={y1} x2={x2} y2={y2} />
       </svg>
       <span className="knob-label">{label}</span>
     </div>

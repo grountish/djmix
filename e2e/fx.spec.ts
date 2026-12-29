@@ -4,7 +4,7 @@ import { addTracks, type DeckId, waitForAnalysis } from './live';
 
 /**
  * The deck effects, live: that repeats and rolls stay on the beat in the browser's own audio
- * engine (its feedback loops run a block late, which the offline tests can't see), how the pads
+ * engine (its feedback loops run a block late, which the offline tests can't see), how they
  * are played, and a deck leaving in an echo, by hand and with Auto on.
  */
 
@@ -104,7 +104,7 @@ test('echoes and rolls keep to the beat in the browser, and everything at once i
   expect(result.share.all).toBeLessThan(0.15);
 });
 
-test('pads: a click latches, a hold plays, a drag sets amount and length', async ({ page }) => {
+test('switches and knobs: a click latches, a hold plays, a drag sets amount and length', async ({ page }) => {
   await page.addInitScript(() => sessionStorage.getItem('kept') ?? (localStorage.clear(), sessionStorage.setItem('kept', '1')));
   await open(page);
   await loadBoth(page);
@@ -143,17 +143,30 @@ test('pads: a click latches, a hold plays, a drag sets amount and length', async
   await page.mouse.up();
   expect(await deckFx(page, 'A', 'echo')).toEqual({ on: true, amount: 0.6, length: 0.75 });
 
-  // The wheel, the keys and the length buttons, without playing it.
+  // The knob, without playing it: the wheel, a click for the next length, a drag, the keys.
   const verb = pad(page, 'Deck A Reverb');
   await verb.hover();
   await page.mouse.wheel(0, -100);
   await expect.poll(async () => (await deckFx(page, 'A', 'reverb')).amount).toBe(0.55);
-  await pad(page, 'Deck A Reverb: longer').click();
+  const knob = page.getByRole('slider', { name: 'Deck A Reverb amount' });
+  await expect(knob).toHaveText('55%');
+  await expect(knob).toHaveText('2.5 s');
+  await knob.click();
   expect(await deckFx(page, 'A', 'reverb')).toEqual({ on: false, amount: 0.55, length: 6 });
+  await knob.click();
+  expect((await deckFx(page, 'A', 'reverb')).length).toBe(1);
+  await knob.hover();
+  await page.mouse.down();
+  await page.mouse.move((await knob.boundingBox())!.x + 90, (await knob.boundingBox())!.y - 30, { steps: 6 });
+  await page.mouse.up();
+  const turned = await deckFx(page, 'A', 'reverb');
+  expect(turned).toMatchObject({ on: false, length: 1 });
+  expect(turned.amount).toBeGreaterThan(0.8);
+  await knob.focus();
+  await page.keyboard.press('ArrowRight');
   await verb.focus();
-  await page.keyboard.press('ArrowLeft');
   await page.keyboard.press('Space');
-  expect(await deckFx(page, 'A', 'reverb')).toEqual({ on: true, amount: 0.55, length: 2.5 });
+  expect(await deckFx(page, 'A', 'reverb')).toEqual({ ...turned, on: true, length: 2.5 });
 
   // Settings outlive a restart; nothing comes back switched on.
   await page.waitForTimeout(700);
@@ -165,7 +178,7 @@ test('echo out: the deck leaves and stops, by hand; with Auto on the next track 
   await page.addInitScript(() => localStorage.clear());
   await open(page);
   await loadBoth(page);
-  const leave = page.getByRole('group', { name: 'Deck A effects' }).getByRole('button', { name: /ECHO OUT/ });
+  const leave = page.getByRole('group', { name: 'Deck A effects' }).getByRole('button', { name: 'Echo out' });
   // The master, sampled every 20 ms: the tail must be heard after the deck has stopped, then end.
   await page.evaluate(() => {
     const { getMeter, getMixGraph, getState } = window.__djmix!;
