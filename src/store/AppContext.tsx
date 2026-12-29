@@ -6,6 +6,8 @@ import type {
   EqBand,
   FilterOptions,
   FxSettings,
+  FxType,
+  FxUnit,
   LoopState,
   PlaybackMode,
   SortOption,
@@ -27,12 +29,22 @@ import {
   setDeckEndedCallback,
   setDeckPlaybackMode,
   setDeckPlaybackRate,
+  setDeckSemitones,
   syncDeckPhase,
   isDeckEnginePlaying,
   forceStopDeck,
 } from '@/audio/playbackEngine';
-import { setCrossfaderCurve as applyCrossfaderCurve, setDeckFx as applyDeckFx, setDeckFxTempo } from '@/audio/fxEngine';
-import { DEFAULT_FX } from '@/audio/engine/fx';
+import {
+  endDeckLeave,
+  leaveDeck as leaveDeckInEcho,
+  releaseDeckFx,
+  restoreDeckFx,
+  setCrossfaderCurve as applyCrossfaderCurve,
+  setDeckFx as applyDeckFx,
+  setDeckFxTempo,
+} from '@/audio/fxEngine';
+import { getMixGraph } from '@/audio/engine/liveGraph';
+import { STRETCH_LEAD } from '@/audio/engine/stretch';
 import { trackClock } from '@/audio/mix/trackClock';
 import { isElectronEnvironment } from '@/audio/fileImporter';
 import { decodeAudioFile } from '@/audio/decoder';
@@ -132,6 +144,7 @@ type Action =
   | { type: 'SET_DECK_FILTER'; deck: 'A' | 'B'; value: number }
   | { type: 'SET_DECK_LOOP'; deck: 'A' | 'B'; loop: LoopState | null }
   | { type: 'SET_DECK_FX'; deck: 'A' | 'B'; fx: FxSettings }
+  | { type: 'SET_DECK_LEAVING'; deck: 'A' | 'B'; leaving: boolean }
   | { type: 'SET_DECK_TRIM'; deck: 'A' | 'B'; trimDb: number }
   | { type: 'SET_CROSSFADER'; value: number }
   | { type: 'SET_CROSSFADER_CURVE'; settings: CrossfaderSettings }
@@ -150,7 +163,7 @@ type Action =
   | { type: 'SET_AUTOMIX_NEXT'; next: NextMix | null }
   | { type: 'SET_MIX_START_BAR'; startBar: MixStartBar | null };
 
-const createInitialDeckState = (): DeckState => ({
+const createInitialDeckState = (fx: FxSettings): DeckState => ({
   track: null,
   loading: null,
   playback: {
@@ -166,7 +179,8 @@ const createInitialDeckState = (): DeckState => ({
   eq: { low: 0, mid: 0, high: 0 },
   filter: 0,
   loop: null,
-  fx: { ...DEFAULT_FX },
+  fx,
+  leaving: false,
   trimDb: 0,
 });
 
@@ -176,8 +190,8 @@ const initialState: AppState = {
   tracks: [],
   sortOption: { field: 'title', direction: 'asc' },
   filterOptions: {},
-  deckA: createInitialDeckState(),
-  deckB: createInitialDeckState(),
+  deckA: createInitialDeckState(mixerPrefs.fx.A),
+  deckB: createInitialDeckState(mixerPrefs.fx.B),
   crossfader: 0,
   crossfaderCurve: mixerPrefs.crossfader,
   syncMode: mixerPrefs.syncMode,
@@ -385,6 +399,11 @@ function reducer(state: AppState, action: Action): AppState {
       return { ...state, [deckKey]: { ...state[deckKey], loop: action.loop } };
     }
 
+    case 'SET_DECK_LEAVING': {
+      const deckKey = action.deck === 'A' ? 'deckA' : 'deckB';
+      return { ...state, [deckKey]: { ...state[deckKey], leaving: action.leaving } };
+    }
+
     case 'SET_DECK_FX': {
       const deckKey = action.deck === 'A' ? 'deckA' : 'deckB';
       return { ...state, [deckKey]: { ...state[deckKey], fx: action.fx } };
@@ -509,7 +528,14 @@ interface AppContextValue {
     loopDouble: (deck: 'A' | 'B') => void;
     /** Exits a running loop, re-enters a kept one, or loops 4 bars without one. */
     loopToggle: (deck: 'A' | 'B') => void;
-    setDeckFx: (deck: 'A' | 'B', fx: FxSettings) => void;
+    /** Changes one of a deck's effects, in time with its beat. */
+    setDeckFx: (deck: 'A' | 'B', type: FxType, patch: Partial<FxUnit>) => void;
+    /**
+     * Takes a playing deck out on its next beat: its last beat echoes away and the deck stops.
+     * With Auto on, the next track comes in on that beat (then a bar line). In a mix under way
+     * the outgoing track falls silent and the mix goes on. Pressed again, it is taken back.
+     */
+    leaveInEcho: (deck: 'A' | 'B') => void;
     /** Gain knob: dB on top of the automatic loudness trim. */
     setDeckTrim: (deck: 'A' | 'B', trimDb: number) => void;
     setAutomixEnabled: (enabled: boolean) => void;
@@ -549,6 +575,9 @@ const LIVE_RATE_STEP = 1e-4;
 const GLIDE_INTERVAL_MS = 250;
 const GLIDE_STEP = 0.0025;
 
+/** The effects' settings are saved this long after their last change. */
+const FX_SAVE_DELAY_MS = 500;
+
 /** Decks this close in level count as equally loud when Mix now picks which one to mix out of. */
 const SAME_LEVEL = 0.05;
 
@@ -566,8 +595,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
   /** Saves the mixer preferences with `patch` applied to the ones in the store. */
   const savePrefs = useCallback((patch: Partial<MixerPrefs>) => {
-    const { crossfaderCurve, syncMode, automix, hold } = stateRef.current;
-    saveMixerPrefs({ crossfader: crossfaderCurve, syncMode, mixStyle: automix.style, hold, ...patch });
+    const { crossfaderCurve, syncMode, automix, hold, deckA, deckB } = stateRef.current;
+    saveMixerPrefs({ crossfader: crossfaderCurve, syncMode, mixStyle: automix.style, hold, fx: { A: deckA.fx, B: deckB.fx }, ...patch });
   }, []);
 
   /**
@@ -722,9 +751,44 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     }
   }, [state.deckA.track, state.deckA.playback.playbackRate, state.deckB.track, state.deckB.playback.playbackRate]);
 
-  // The saved crossfader law, applied once the graph exists.
+  // The saved crossfader law and effect settings, applied once the graph exists.
   useEffect(() => {
     applyCrossfaderCurve(initialState.crossfaderCurve);
+    restoreDeckFx('A', initialState.deckA.fx);
+    restoreDeckFx('B', initialState.deckB.fx);
+  }, []);
+
+  // How the effects are set is remembered, once a drag has settled.
+  useEffect(() => {
+    if (state.deckA.fx === initialState.deckA.fx && state.deckB.fx === initialState.deckB.fx) return;
+    const timer = setTimeout(() => savePrefs({}), FX_SAVE_DELAY_MS);
+    return () => clearTimeout(timer);
+  }, [state.deckA.fx, state.deckB.fx, savePrefs]);
+
+  // A roll repeats its slice by itself: when its deck stops, so does the roll.
+  const [playingA, playingB] = [state.deckA.playback.isPlaying, state.deckB.playback.isPlaying];
+  useEffect(() => {
+    const { deckA, deckB } = stateRef.current;
+    if (!playingA && deckA.fx.roll.on) dispatch({ type: 'SET_DECK_FX', deck: 'A', fx: applyDeckFx('A', 'roll', { on: false }) });
+    if (!playingB && deckB.fx.roll.on) dispatch({ type: 'SET_DECK_FX', deck: 'B', fx: applyDeckFx('B', 'roll', { on: false }) });
+  }, [playingA, playingB]);
+
+  /** Decks on their way out in an echo, with the timers that see them off. */
+  const leaves = useRef<Partial<Record<'A' | 'B', ReturnType<typeof setTimeout>[]>>>({});
+
+  /** The deck gets its channel back: it has left, or it stays after all. */
+  const endLeaving = useCallback((deck: 'A' | 'B') => {
+    const timers = leaves.current[deck];
+    if (!timers) return;
+    timers.forEach(clearTimeout);
+    delete leaves.current[deck];
+    endDeckLeave(deck);
+    dispatch({ type: 'SET_DECK_LEAVING', deck, leaving: false });
+  }, []);
+
+  /** Switches a deck's effects off: whatever plays there next starts clean. */
+  const clearFx = useCallback((deck: 'A' | 'B') => {
+    dispatch({ type: 'SET_DECK_FX', deck, fx: releaseDeckFx(deck) });
   }, []);
 
   const actions: AppContextValue['actions'] = {
@@ -779,6 +843,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         if (loadCounter.current[deck] !== loadId) return;
         const loaded: Track = waveform ? { ...track, ...waveform } : track;
 
+        endLeaving(deck);
+        clearFx(deck);
         // A new track starts at its own tempo (a held one is applied as it lands, see above).
         stopGlide(deck);
         heldDecks.current.delete(deck);
@@ -800,7 +866,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
           dispatch({ type: 'SET_DECK_ENDED', deck });
         });
       },
-      [releaseAutomix, wireLoop, stopGlide],
+      [releaseAutomix, wireLoop, stopGlide, endLeaving, clearFx],
     ),
 
     playPauseDeck: useCallback((deck: 'A' | 'B') => {
@@ -811,10 +877,11 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         autoOff(`deck ${deck} paused`);
         forceStopDeck(deck);
         dispatch({ type: 'SET_DECK_PLAYING', deck, isPlaying: false });
-      } else if (playDeck(deck)) {
-        dispatch({ type: 'SET_DECK_PLAYING', deck, isPlaying: true });
+      } else {
+        endLeaving(deck);
+        if (playDeck(deck)) dispatch({ type: 'SET_DECK_PLAYING', deck, isPlaying: true });
       }
-    }, [releaseAutomix, autoOff]),
+    }, [releaseAutomix, autoOff, endLeaving]),
 
     startDeck: useCallback((deck: 'A' | 'B') => {
       if (!isDeckEnginePlaying(deck) && playDeck(deck)) dispatch({ type: 'SET_DECK_PLAYING', deck, isPlaying: true });
@@ -924,12 +991,62 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
       [withLoop],
     ),
 
-    setDeckFx: useCallback((deck: 'A' | 'B', fx: FxSettings) => {
-      applyDeckFx(deck, fx);
-      const bpm = deckTempo(deck === 'A' ? stateRef.current.deckA : stateRef.current.deckB);
-      if (bpm) setDeckFxTempo(deck, bpm);
-      dispatch({ type: 'SET_DECK_FX', deck, fx });
+    setDeckFx: useCallback((deck: 'A' | 'B', type: FxType, patch: Partial<FxUnit>) => {
+      // There is nothing to roll on a stopped deck.
+      const { on, ...rest } = patch;
+      const change = type === 'roll' && on && !isDeckEnginePlaying(deck) ? rest : patch;
+      dispatch({ type: 'SET_DECK_FX', deck, fx: applyDeckFx(deck, type, change) });
     }, []),
+
+    leaveInEcho: useCallback((deck: 'A' | 'B') => {
+      if (leaves.current[deck]) return endLeaving(deck);
+      const current = stateRef.current;
+      const other = deck === 'A' ? 'B' : 'A';
+      const [own, next] = deck === 'A' ? [current.deckA, current.deckB] : [current.deckB, current.deckA];
+      if (!own.track || !isDeckEnginePlaying(deck)) return;
+      const { automix, hold } = current;
+      // Both heard: the mix goes on to its end, the outgoing track just isn't in it any more.
+      const inMix = automix.isTransitioning && automix.next?.outgoing === deck && next.playback.isPlaying;
+      const auto = automix.enabled && !inMix;
+      if (!inMix) {
+        releaseAutomix(`deck ${deck} echoed out`);
+        if (auto) {
+          // Not a hand on the wheel: Auto stays on, and plays its next track from here.
+          dispatch({ type: 'SET_AUTOMIX_ENABLED', enabled: true });
+          dispatch({ type: 'SET_AUTOMIX_STATUS', status: null });
+        }
+      }
+      const nextBpm = next.track && !current.played.includes(next.track.id) && effectiveAnalysis(next.track)?.bpm;
+      const handOver = auto && !!nextBpm && !isDeckEnginePlaying(other);
+      const { at, until } = leaveDeckInEcho(deck, handOver ? 4 : 1, handOver ? STRETCH_LEAD + 0.05 : undefined);
+      dispatch({ type: 'SET_DECK_LEAVING', deck, leaving: true });
+      if (handOver) {
+        const rate = (hold.on && holdRate(nextBpm, hold.bpm)) || 1;
+        setDeckPlaybackRate(other, rate);
+        setDeckSemitones(other, 0);
+        dispatch({ type: 'SET_DECK_PLAYBACK_RATE', deck: other, rate });
+        seekDeck(other, next.cuePoint ?? 0);
+        if (playDeck(other, at)) dispatch({ type: 'SET_DECK_PLAYING', deck: other, isPlaying: true });
+      }
+
+      const after = (time: number, act: () => void) => setTimeout(act, Math.max(0, time - getMixGraph().ctx.currentTime) * 1000);
+      const trackId = own.track.id;
+      const gone = () => {
+        // Still in the mix it was in: its deck stops with that.
+        if (isDeckEnginePlaying(deck)) return void leaves.current[deck]?.push(setTimeout(gone, 100));
+        endLeaving(deck);
+        clearFx(deck);
+      };
+      leaves.current[deck] = [after(until + 0.05, gone)];
+      if (inMix) return;
+      leaves.current[deck]!.push(
+        after(at + 0.05, () => {
+          forceStopDeck(deck);
+          dispatch({ type: 'SET_DECK_PLAYING', deck, isPlaying: false });
+          if (auto) dispatch({ type: 'MARK_PLAYED', trackId });
+        }),
+      );
+    }, [releaseAutomix, endLeaving, clearFx]),
 
     setDeckTrim: useCallback((deck: 'A' | 'B', trimDb: number) => {
       const deckState = deck === 'A' ? stateRef.current.deckA : stateRef.current.deckB;

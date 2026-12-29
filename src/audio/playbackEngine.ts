@@ -3,12 +3,13 @@ import type { BeatClock } from './analysis/beatClock';
 import type { Phrase } from './analysis/types';
 import { getAudioContext } from './decoder';
 import { DeckPlayer } from './engine/deckPlayer';
+import type { DeckBeats } from './engine/fx';
 import { getMixGraph } from './engine/liveGraph';
 import { LoopController } from './engine/loop';
 import { createStretchNode, STRETCH_LEAD } from './engine/stretch';
 import type { DeckId, MixGraph } from './engine/mixGraph';
 import { nextUnitOnClock, phaseSyncTarget, type SyncMaster, type SyncMode, syncStartUnit } from './engine/sync';
-import { type PlayheadAnchor, SCHEDULE_LEAD, trackTimeAt } from './engine/transport';
+import { ctxTimeAt, type PlayheadAnchor, SCHEDULE_LEAD, trackTimeAt } from './engine/transport';
 
 export type { LoopRegion } from './engine/loop';
 export { LOOP_SIZES_BEATS } from './engine/loop';
@@ -78,6 +79,16 @@ function syncMaster(masterId: DeckId): SyncMaster | null {
   const anchor = master.player.getAnchor();
   if (!master.clock || !anchor) return null;
   return { clock: master.clock, anchor, phrases: master.phrases };
+}
+
+/** Where the playing deck's beats fall on the audio clock; null while it is stopped or has no grid. */
+export function getDeckBeats(deckId: DeckId): DeckBeats | null {
+  const deck = syncMaster(deckId);
+  if (!deck) return null;
+  return {
+    beatAt: (time) => deck.clock.beatAt(trackTimeAt(deck.anchor, time)),
+    timeOf: (beat) => ctxTimeAt(deck.anchor, deck.clock.timeOf(beat)),
+  };
 }
 
 /**

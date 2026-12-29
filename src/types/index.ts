@@ -10,7 +10,7 @@ export type {
 } from '@/audio/analysis/types';
 export type { EqBand } from '@/audio/engine/mixGraph';
 import type { EqBand } from '@/audio/engine/mixGraph';
-export type { FxSettings, FxType } from '@/audio/engine/fx';
+export type { FxSettings, FxType, FxUnit } from '@/audio/engine/fx';
 import type { FxSettings } from '@/audio/engine/fx';
 export type { CrossfaderCurve, CrossfaderSettings } from '@/audio/engine/crossfaderCurve';
 export type { SyncMode } from '@/audio/engine/sync';
@@ -85,8 +85,10 @@ export interface DeckState {
   filter: number;
   /** Manual loop; null without one. */
   loop: LoopState | null;
-  /** Post-fader effect. */
+  /** The channel's effects. */
   fx: FxSettings;
+  /** On its way out in an echo: silent from the next beat on, then stopped. */
+  leaving: boolean;
   /** Gain knob: dB on top of the automatic loudness trim. */
   trimDb: number;
 }

@@ -1,8 +1,7 @@
 import { useMemo } from 'react';
-import type { CrossfaderSettings, EqBand, FxSettings, FxType } from '@/types';
+import type { CrossfaderSettings, EqBand } from '@/types';
 import { CROSSFADER_CURVES } from '@/audio/engine/crossfaderCurve';
 import { filterKnobToCutoffs } from '@/audio/engine/curves';
-import { FX_BEATS, FX_TYPES } from '@/audio/engine/fx';
 import { getMeter, type MeterTarget } from '@/audio/engine/liveGraph';
 import { Knob } from './Knob';
 import { Meter } from './Meter';
@@ -17,7 +16,6 @@ export interface ChannelControls {
   trimDb: number;
   /** The automatic loudness trim in effect, dB (for the knob's tooltip). */
   autoTrimDb: number;
-  fx: FxSettings;
 }
 
 /** Gain knob travel either side of 0 dB. */
@@ -51,32 +49,6 @@ function gainTitle(trimDb: number, autoTrimDb: number): string {
   return `Gain ${signed(trimDb)} (auto trim ${signed(autoTrimDb)}, total ${signed(trimDb + autoTrimDb)})`;
 }
 
-/** A beat count as a division: 0.25 → "1/4". */
-function formatBeats(beats: number): string {
-  if (beats >= 1) return String(beats);
-  const quarters = Math.round(beats * 4);
-  return quarters === 2 ? '1/2' : `${quarters}/4`;
-}
-
-const FX_TITLES: Record<FxType, string> = {
-  echo: 'Echo: repeats on the beat, post-fader (pull the fader down and the tail rings out)',
-  flanger: 'Flanger: a sweep every N beats',
-  phaser: 'Phaser: a sweep every N beats',
-  reverb: 'Reverb',
-};
-
-/** Pad captions: short enough for a quarter of the channel's width. */
-const FX_PAD_LABELS: Record<FxType, string> = { echo: 'ECHO', flanger: 'FLANG', phaser: 'PHASE', reverb: 'VERB' };
-
-/** Where a double-click puts the dry/wet knob: both at −3 dB, the same as a fresh channel. */
-const FX_AMOUNT_RESET = 0.5;
-
-function amountReadout(amount: number): string {
-  if (amount < 0.005) return 'DRY';
-  if (amount > 0.995) return 'WET';
-  return `${Math.round(amount * 100)}%`;
-}
-
 function meterFor(target: MeterTarget): AnalyserNode | null {
   try {
     return getMeter(target);
@@ -96,7 +68,6 @@ interface MixerProps {
   masterVolume: number;
   onMasterVolumeChange: (volume: number) => void;
   onTrimChange: (deck: DeckId, trimDb: number) => void;
-  onFxChange: (deck: DeckId, fx: FxSettings) => void;
   crossfaderCurve: CrossfaderSettings;
   onCrossfaderCurveChange: (settings: CrossfaderSettings) => void;
   automixEnabled: boolean;
@@ -119,7 +90,6 @@ export function Mixer({
   masterVolume,
   onMasterVolumeChange,
   onTrimChange,
-  onFxChange,
   crossfaderCurve,
   onCrossfaderCurveChange,
   automixEnabled,
@@ -171,79 +141,6 @@ export function Mixer({
     );
   };
 
-  // One pad per effect: a click engages it (or swaps the running one), a click on the lit pad
-  // turns it off. The tail of an echo or reverb rings out either way.
-  const fxPads = (deck: DeckId) => {
-    const { fx } = channels[deck];
-    return (
-      <div className={`fx-pads fx-${deck.toLowerCase()}`} role="group" aria-label={`Deck ${deck} effect`}>
-        {FX_TYPES.map(({ type }) => {
-          const on = fx.type === type;
-          return (
-            <button
-              key={type}
-              className={`fx-pad ${on ? 'on' : ''}`}
-              aria-pressed={on}
-              title={`${FX_TITLES[type]} (${on ? 'click to turn off' : 'click to turn on'})`}
-              onClick={() => onFxChange(deck, { ...fx, type: on ? null : type })}>
-              {FX_PAD_LABELS[type]}
-            </button>
-          );
-        })}
-      </div>
-    );
-  };
-
-  // Beat length, set before or while the effect runs; reverb has none.
-  const beatStepper = (deck: DeckId) => {
-    const { fx } = channels[deck];
-    const synced = FX_TYPES.find((t) => t.type === fx.type)?.beatSynced ?? true;
-    const index = FX_BEATS.indexOf(fx.beats);
-    const step = (by: number) => {
-      const next = FX_BEATS[index + by];
-      if (next !== undefined) onFxChange(deck, { ...fx, beats: next });
-    };
-    const what = fx.type === 'echo' ? 'Echo time' : fx.type ? 'Sweep length' : 'Effect length';
-    return (
-      <div className={`fx-beats ${fx.type ? 'live' : ''} ${synced ? '' : 'none'} fx-${deck.toLowerCase()}`}>
-        <button className="fx-step" aria-label={`Deck ${deck}: shorter`} disabled={!synced || index <= 0} onClick={() => step(-1)}>
-          ‹
-        </button>
-        <span className="fx-beats-value" title={synced ? `${what}: ${formatBeats(fx.beats)} beat${fx.beats > 1 ? 's' : ''}` : 'Reverb is not timed to the beat'}>
-          {synced ? formatBeats(fx.beats) : '—'}
-        </span>
-        <button
-          className="fx-step"
-          aria-label={`Deck ${deck}: longer`}
-          disabled={!synced || index >= FX_BEATS.length - 1}
-          onClick={() => step(1)}>
-          ›
-        </button>
-      </div>
-    );
-  };
-
-  // Dry/wet, adjustable while off too: with no effect the track passes unchanged.
-  const amountKnob = (deck: DeckId) => {
-    const { fx } = channels[deck];
-    return (
-      <div className={`fx-amount ${fx.type ? 'live' : ''} fx-${deck.toLowerCase()}`}>
-        <Knob
-          value={fx.amount}
-          min={0}
-          max={1}
-          centre={0}
-          resetTo={FX_AMOUNT_RESET}
-          label={`Deck ${deck} dry/wet`}
-          title={`Dry/wet ${Math.round(fx.amount * 100)}% wet (0 = dry only, 100 = effect only; double-click for 50%)`}
-          color={DECK_COLOR[deck]}
-          onChange={(value) => onFxChange(deck, { ...fx, amount: value })}
-        />
-        <span className="fx-amount-value">{amountReadout(fx.amount)}</span>
-      </div>
-    );
-  };
-
   return (
     <div className="mixer">
       <div className="mixer-knobs">
@@ -254,24 +151,6 @@ export function Mixer({
             {knob('B', control, label)}
           </div>
         ))}
-      </div>
-
-      <div className="mixer-fx">
-        <div className="mixer-row">
-          {fxPads('A')}
-          <span className="mixer-row-label">FX</span>
-          {fxPads('B')}
-        </div>
-        <div className="mixer-row">
-          {beatStepper('A')}
-          <span className="mixer-row-label">BEAT</span>
-          {beatStepper('B')}
-        </div>
-        <div className="mixer-row">
-          {amountKnob('A')}
-          <span className="mixer-row-label">D/W</span>
-          {amountKnob('B')}
-        </div>
       </div>
 
       <div className="mixer-faders">

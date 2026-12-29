@@ -1,7 +1,8 @@
 import { useCallback, useRef, useState, type DragEvent } from 'react';
-import type { AnalysisOverrides, DeckState, PlaybackMode, SyncMode } from '@/types';
+import type { AnalysisOverrides, DeckState, FxType, FxUnit, PlaybackMode, SyncMode } from '@/types';
 import { effectiveAnalysis, hasCorrections, resolveOverrides } from '@/audio/analysis/overrides';
 import { trackClock } from '@/audio/mix/trackClock';
+import { FxStrip } from './FxStrip';
 import { KeyBadge } from './KeyBadge';
 import { OverrideControls } from './OverrideControls';
 import { Waveform, EmptyWaveform, type MixMarks } from './Waveform';
@@ -34,6 +35,9 @@ interface DeckProps {
   onLoopDouble: () => void;
   /** Exits a running loop, re-enters a kept one, or loops 4 bars without one. */
   onLoopToggle: () => void;
+  onFxChange: (type: FxType, patch: Partial<FxUnit>) => void;
+  /** Out on the next beat, in an echo. */
+  onLeave: () => void;
 }
 
 /** Quick auto-loop lengths, in bars. */
@@ -85,6 +89,8 @@ export function Deck({
   onLoopHalve,
   onLoopDouble,
   onLoopToggle,
+  onFxChange,
+  onLeave,
 }: DeckProps) {
   const { track, playback, targetBpm, playbackMode, cuePoint, loop, loading } = state;
   const [targetBpmInput, setTargetBpmInput] = useState(targetBpm?.toString() || '');
@@ -356,6 +362,8 @@ export function Deck({
           </button>
         ))}
       </div>
+
+      <FxStrip deck={id} fx={state.fx} playing={playback.isPlaying} leaving={state.leaving} onChange={onFxChange} onLeave={onLeave} />
 
       {showGrid && track?.analysis && (
         <OverrideControls

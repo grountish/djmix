@@ -28,7 +28,7 @@ import {
   isUsableAnalysis,
   isElectronEnvironment,
 } from '@/audio';
-import type { DeckState, SyncMode, Track, TrackAnalysis } from '@/types';
+import type { DeckState, FxType, FxUnit, SyncMode, Track, TrackAnalysis } from '@/types';
 import { keyFromTag } from '@/audio/analysis/key';
 import { effectiveAnalysis } from '@/audio/analysis/overrides';
 import '@/styles/index.css';
@@ -268,15 +268,16 @@ export function App() {
     volume: deck.playback.volume,
     trimDb: deck.trimDb,
     autoTrimDb: loudnessTrimDb(deck.track?.analysis?.loudness.integratedLufs),
-    fx: deck.fx,
   });
-  const loopHandlers = (deck: 'A' | 'B') => ({
+  const loopAndFxHandlers = (deck: 'A' | 'B') => ({
     onLoop: (beats: number) => actions.setDeckLoop(deck, beats),
     onLoopIn: () => actions.loopIn(deck),
     onLoopOut: () => actions.loopOut(deck),
     onLoopHalve: () => actions.loopHalve(deck),
     onLoopDouble: () => actions.loopDouble(deck),
     onLoopToggle: () => actions.loopToggle(deck),
+    onFxChange: (type: FxType, patch: Partial<FxUnit>) => actions.setDeckFx(deck, type, patch),
+    onLeave: () => actions.leaveInEcho(deck),
   });
 
   const playingDeck = [state.deckA, state.deckB].find((d) => d.playback.isPlaying && d.track);
@@ -360,7 +361,7 @@ export function App() {
           onDropTrack={(id) => loadTrackId('A', id)}
           mixMarks={marksFor('A')}
           syncMode={state.syncMode}
-          {...loopHandlers('A')}
+          {...loopAndFxHandlers('A')}
         />
 
         <Mixer
@@ -374,7 +375,6 @@ export function App() {
           masterVolume={state.masterVolume}
           onMasterVolumeChange={actions.setMasterVolume}
           onTrimChange={actions.setDeckTrim}
-          onFxChange={actions.setDeckFx}
           crossfaderCurve={state.crossfaderCurve}
           onCrossfaderCurveChange={actions.setCrossfaderCurve}
           automixEnabled={state.automix.enabled}
@@ -400,7 +400,7 @@ export function App() {
           onDropTrack={(id) => loadTrackId('B', id)}
           mixMarks={marksFor('B')}
           syncMode={state.syncMode}
-          {...loopHandlers('B')}
+          {...loopAndFxHandlers('B')}
         />
       </main>
 

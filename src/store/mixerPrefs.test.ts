@@ -1,4 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { defaultFx } from '@/audio/engine/fx';
 import { clampHoldBpm, DEFAULT_MIXER_PREFS, loadMixerPrefs, saveMixerPrefs } from './mixerPrefs';
 
 const KEY = 'djmix.mixerPrefs';
@@ -21,6 +22,14 @@ describe('mixer preferences', () => {
   it('saved before there was a held tempo load with it off', () => {
     localStorage.setItem(KEY, JSON.stringify({ crossfader: { curve: 'smooth', reverse: false }, syncMode: 'bar', mixStyle: 'loop' }));
     expect(loadMixerPrefs()).toMatchObject({ syncMode: 'bar', mixStyle: 'loop', hold: { on: false, bpm: 130 } });
+  });
+
+  it("keep how a deck's effects are set, but switch none on", () => {
+    const own = defaultFx();
+    own.echo = { on: true, amount: 0.8, length: 0.75 };
+    saveMixerPrefs({ ...DEFAULT_MIXER_PREFS, fx: { A: own, B: defaultFx() } });
+    expect(loadMixerPrefs().fx.A.echo).toEqual({ on: false, amount: 0.8, length: 0.75 });
+    expect(loadMixerPrefs().fx.B).toEqual(defaultFx());
   });
 
   it('never hold a tempo outside 60–200 BPM, or none at all', () => {

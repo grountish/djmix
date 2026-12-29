@@ -922,14 +922,14 @@ select {
   display: flex;
   align-items: stretch;
   gap: 5px;
-  height: 96px;
+  height: 150px;
 }
 
 .channel-fader {
   writing-mode: vertical-lr;
   direction: rtl;
   width: 24px;
-  height: 96px;
+  height: 150px;
 }
 
 .channel-fader::-webkit-slider-runnable-track {
@@ -947,7 +947,7 @@ select {
 .meter {
   display: block;
   width: 6px;
-  height: 96px;
+  height: 150px;
   border-radius: 1px;
   background: #0d0d0d;
 }
@@ -1917,166 +1917,204 @@ select {
   border-radius: 3px;
 }
 
-/* Mixer: effects */
-.mixer-fx {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding-top: 3px;
+/* Deck effects: a pad per effect, its amount rising inside it, its length underneath. */
+.fx-strip {
+  padding: 5px 8px 8px;
   border-top: 1px solid var(--line);
 }
 
-/* Each side lights in its deck's colour. */
-.fx-a {
-  --fx-color: var(--deck-a);
+.fx-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  height: 15px;
+  font-size: 10px;
+  white-space: nowrap;
 }
 
-.fx-b {
-  --fx-color: var(--deck-b);
+.fx-title {
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  color: var(--text-3);
 }
 
-/* Effect pads: rubber-pad buttons, unlit until an effect runs. */
-.fx-pads {
+.fx-hint {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: #858585;
+}
+
+.fx-hint b {
+  font-weight: 600;
+  color: var(--text);
+}
+
+.fx-row {
   display: grid;
-  grid-template-columns: 1fr 1fr;
+  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 0.9fr);
+  gap: 4px;
+}
+
+.fx-unit {
+  display: flex;
+  flex-direction: column;
   gap: 2px;
-  width: 66px;
+  min-width: 0;
 }
 
 .fx-pad {
-  height: 13px;
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 1px;
+  height: 38px;
   padding: 0;
-  border-radius: 2px;
-  border: 1px solid #343434;
-  background: linear-gradient(#232323, #1a1a1a);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.04);
-  color: var(--text-3);
-  font-size: 7px;
-  font-weight: 800;
-  letter-spacing: 0.3px;
-  cursor: pointer;
-  transition:
-    background 80ms,
-    color 80ms,
-    box-shadow 80ms;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: var(--panel-3);
+  color: var(--text-2);
+  touch-action: none;
+  user-select: none;
 }
 
 .fx-pad:hover {
+  border-color: var(--text-3);
   color: var(--text);
-  border-color: var(--text-4);
 }
 
 .fx-pad:focus-visible,
-.fx-step:focus-visible {
-  outline: 1px solid var(--fx-color);
+.fx-length button:focus-visible,
+.fx-leave:focus-visible {
+  outline: 1px solid var(--deck-color);
   outline-offset: 1px;
 }
 
-.fx-pad.on {
-  color: #0b0b0b;
-  border-color: var(--fx-color);
-  background: var(--fx-color);
-  box-shadow:
-    0 0 6px color-mix(in srgb, var(--fx-color) 55%, transparent),
-    inset 0 1px 0 rgba(255, 255, 255, 0.35);
-}
-
-/* Beat stepper: ‹ 1/2 › */
-.fx-beats {
-  display: grid;
-  grid-template-columns: 15px 1fr 15px;
-  align-items: center;
-  width: 66px;
-  height: 16px;
-  background: #0f0f0f;
-  border: 1px solid var(--line-2);
-  border-radius: 3px;
-  overflow: hidden;
-}
-
-.fx-step {
-  height: 100%;
-  padding: 0;
-  border: 0;
-  background: #1c1c1c;
-  color: var(--text-2);
-  font-size: 11px;
-  line-height: 1;
-  cursor: pointer;
-}
-
-.fx-step:hover:not(:disabled) {
-  color: var(--text);
-  background: #262626;
-}
-
-.fx-step:disabled {
-  color: var(--text-4);
-  cursor: default;
-}
-
-.fx-beats-value {
-  font-family: var(--mono);
-  font-size: 9px;
-  font-weight: 600;
-  text-align: center;
-  color: var(--text-3);
-}
-
-.fx-beats.live .fx-beats-value {
-  color: var(--fx-color);
-}
-
-.fx-beats.none .fx-beats-value {
-  color: var(--text-4);
-}
-
-/* Dry/wet: the knob dims while no effect runs (it can still be preset), glows while one does. */
-/* The readout sits on the outer side, so the knob stays in line with the EQ knobs above it. */
-.fx-amount {
-  position: relative;
-}
-
-.fx-amount .knob-label {
-  display: none;
-}
-
-.fx-amount .knob {
-  opacity: 0.55;
-  transition: opacity 120ms;
-}
-
-.fx-amount .knob:hover,
-.fx-amount .knob:focus-visible,
-.fx-amount.live .knob {
-  opacity: 1;
-}
-
-.fx-amount.live .knob-svg {
-  filter: drop-shadow(0 0 3px color-mix(in srgb, var(--fx-color) 50%, transparent));
-}
-
-.fx-amount-value {
+/* The amount, from the bottom up; bright while the effect runs. */
+.fx-level {
   position: absolute;
-  top: 50%;
-  transform: translateY(-50%);
-  font-family: var(--mono);
-  font-size: 8px;
-  color: var(--text-3);
-  white-space: nowrap;
+  inset: 4px 4px 4px auto;
+  display: flex;
+  align-items: flex-end;
+  width: 3px;
+  overflow: hidden;
+  border-radius: 2px;
+  background: #171717;
   pointer-events: none;
 }
 
-.fx-amount.fx-a .fx-amount-value {
-  right: calc(100% + 3px);
+.fx-level span {
+  width: 100%;
+  background: color-mix(in srgb, var(--deck-color) 55%, #555);
 }
 
-.fx-amount.fx-b .fx-amount-value {
-  left: calc(100% + 3px);
+.fx-pad.on,
+.fx-pad.on:hover:not(:disabled) {
+  border-color: var(--deck-color);
+  background: color-mix(in srgb, var(--deck-color) 48%, var(--panel-3));
+  box-shadow: 0 0 8px color-mix(in srgb, var(--deck-color) 40%, transparent);
+  color: #fff;
 }
 
-.fx-amount.live .fx-amount-value {
-  color: var(--fx-color);
+.fx-pad.on .fx-level span {
+  background: #fff;
+}
+
+.fx-pad.pressed {
+  border-color: #fff;
+}
+
+.fx-name,
+.fx-amount {
+  position: relative;
+  pointer-events: none;
+}
+
+.fx-name {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+.fx-amount {
+  font-family: var(--mono);
+  font-size: 9px;
+  opacity: 0.75;
+}
+
+.fx-length {
+  display: grid;
+  grid-template-columns: 14px minmax(0, 1fr) 14px;
+  align-items: center;
+  height: 18px;
+  overflow: hidden;
+  border: 1px solid var(--line-2);
+  border-radius: 3px;
+  background: #0f0f0f;
+}
+
+.fx-length button {
+  height: 100%;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: #1c1c1c;
+  color: var(--text-2);
+  font-size: 12px;
+  line-height: 1;
+}
+
+.fx-length button:hover:not(:disabled) {
+  background: #2a2a2a;
+  color: var(--text);
+}
+
+.fx-length button:disabled {
+  color: var(--text-4);
+}
+
+.fx-length span {
+  overflow: hidden;
+  font-size: 10px;
+  text-align: center;
+  white-space: nowrap;
+  color: var(--text-2);
+  font-variant-numeric: tabular-nums;
+}
+
+.fx-leave {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 1px solid color-mix(in srgb, var(--red) 55%, transparent);
+  border-radius: 3px;
+  background: color-mix(in srgb, var(--red) 12%, var(--panel-3));
+  color: #ff8d8d;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 1.35;
+  letter-spacing: 0.7px;
+}
+
+.fx-leave:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--red) 28%, var(--panel-3));
+  color: #fff;
+}
+
+.fx-leave:disabled {
+  border-color: var(--line-2);
+  background: var(--panel-3);
+  color: var(--text-4);
+}
+
+.fx-leave.leaving {
+  background: var(--red);
+  color: #fff;
+  animation: pulse 0.5s ease-in-out infinite;
 }
 
 /* Crossfader curve */

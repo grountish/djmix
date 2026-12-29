@@ -18,7 +18,7 @@ export interface DeckChannel {
   fader: GainNode;
   /** This deck's share of the crossfader. */
   crossfade: GainNode;
-  /** Post-fader effects, built on first use (see `getChannelFx`). */
+  /** Effects after both faders, built on first use (see `getChannelFx`). */
   fx: ChannelFx | null;
 }
 
@@ -78,10 +78,13 @@ export function createMixGraph(
   return { ctx, decks, master, crossfader };
 }
 
-/** The channel's effects, inserted between its fader and the crossfader on first use. */
+/**
+ * The channel's effects, inserted after its fader and its side of the crossfader on first use:
+ * whichever of the two takes the track out, its echoes and its room ring on.
+ */
 export function getChannelFx(graph: MixGraph, deck: DeckId): ChannelFx {
   const channel = graph.decks[deck];
-  if (!channel.fx) channel.fx = createChannelFx(graph.ctx, channel.fader, channel.crossfade);
+  if (!channel.fx) channel.fx = createChannelFx(graph.ctx, channel.crossfade, graph.master);
   return channel.fx;
 }
 

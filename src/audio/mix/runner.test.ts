@@ -1,7 +1,7 @@
 import * as webAudio from 'node-web-audio-api';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { analyzeAudio } from '../analysis/analyzeAudio';
-import { BUTTERWORTH4_Q, filtfilt, lowpass } from '../analysis/dsp';
+import { applyBiquad, BUTTERWORTH4_Q, filtfilt, highpass, lowpass } from '../analysis/dsp';
 import { synthesizeTrack, type SyntheticSection } from '../analysis/syntheticTrack';
 import type { AudioAnalysis } from '../analysis/types';
 import { constantClock } from '../analysis/beatClock';
@@ -427,8 +427,11 @@ describe('transition runner', () => {
     // Take the incoming track away, so the master carries what is left of the outgoing one.
     mix.graph.decks.B.crossfade.gain.value = 0;
     const out = await renderWithRunner(ctx, runner, [mix.decks.A, mix.decks.B]);
+    // Above the bass: the echo has none, so it can't get in the incoming track's way.
+    const master = Float32Array.from(out.getChannelData(2));
+    for (let i = 0; i < 2; i++) applyBiquad(master, highpass(250, SAMPLE_RATE));
     const level = (from: number, to: number) => {
-      const samples = out.getChannelData(2).slice(Math.round(from * SAMPLE_RATE), Math.round(to * SAMPLE_RATE));
+      const samples = master.slice(Math.round(from * SAMPLE_RATE), Math.round(to * SAMPLE_RATE));
       return 10 * Math.log10(samples.reduce((s, v) => s + v * v, 0) / samples.length + 1e-12);
     };
     const cut = runner.incomingStart;
