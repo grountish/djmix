@@ -10,12 +10,14 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — deck effects rebuilt (sound + controls) — IN PROGRESS (2026-12-29)
+## Session e197f950 — deck effects rebuilt (sound + controls) — DONE `858b7f0` (2026-12-29)
 
-New effect engine (`engine/fx.ts`, `fxEngine.ts`: several effects at once, bass kept clean, repeats exactly on the
-beat, roll, gate, an "echo out" exit) and a strip of pads on each deck (`FxStrip.tsx`) instead of the mixer's FX rows.
-Files: those plus `mixGraph.ts`, `playbackEngine.ts`, `mixerPrefs.ts`, `types/index.ts`, `AppContext.tsx`, `App.tsx`,
-`Mixer.tsx`, `Deck.tsx`, `index.css`, `e2e/fx.spec.ts`. `runner.ts` keeps calling `scheduleEchoOut` / `setFx` as it does.
+New effect engine (`engine/fx.ts`, `engine/fxNodes.ts`, `fxEngine.ts`: several effects at once, bass kept clean, repeats
+exactly on the beat, roll, gate, ECHO OUT) and a strip of pads on each deck (`FxStrip.tsx`) instead of the mixer's FX rows.
+Effects sit after the crossfader (`mixGraph.ts`). `runner.ts` is unchanged. Every file is free.
+
+For whoever is on the uncommitted "prepared Auto" work: `App.tsx`, `Deck.tsx` and `runner.test.ts` got my lines next to
+yours; none of yours changed.
 
 ## Session e197f950 — queue pinned beside the list — DONE `4a053d5` (2026-12-29)
 
