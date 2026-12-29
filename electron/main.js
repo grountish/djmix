@@ -249,6 +249,9 @@ ipcMain.handle('playlists:load', async () => {
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('Playlists load error:', error);
     return null;
+
+// The queue on a phone (off until switched on in the app)
+require('./phoneRemote.cjs').connectPhone(ipcMain, () => mainWindow);
   }
 });
 

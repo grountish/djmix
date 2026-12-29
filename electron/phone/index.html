@@ -1,0 +1,36 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="theme-color" content="#121212" />
+    <title>DJ Mix queue</title>
+    <link rel="stylesheet" href="phone.css" />
+    <script type="module" src="phone.js"></script>
+  </head>
+  <body>
+    <p id="notice" role="status">Connecting to the Mac…</p>
+    <section id="queue" aria-label="Queue">
+      <header>
+        <h1>Queue</h1>
+        <span id="queue-count" class="count"></span>
+        <span id="auto"></span>
+      </header>
+      <div id="queue-list" class="list">
+        <div id="decks"></div>
+        <div id="queue-rows"></div>
+        <p id="queue-empty" class="empty">Drag a track here by its grip, or tap +.</p>
+      </div>
+    </section>
+    <section id="library" aria-label="Library">
+      <header>
+        <input id="search" type="search" placeholder="Search the library" aria-label="Search the library" autocomplete="off" autocorrect="off" spellcheck="false" />
+        <span id="library-count" class="count"></span>
+      </header>
+      <div id="library-list" class="list">
+        <div id="library-rows"></div>
+        <p id="library-empty" class="empty" hidden></p>
+      </div>
+    </section>
+  </body>
+</html>

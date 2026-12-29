@@ -17,3 +17,18 @@ contextBridge.exposeInMainWorld('electronAPI', {
   playlistsSave: (playlists) => ipcRenderer.invoke('playlists:save', playlists),
   reportSave: (report) => ipcRenderer.invoke('report:save', report),
 });
+
+/** The queue on a phone, see phoneRemote.cjs. */
+const listen = (channel) => (handler) => {
+  const listener = (_, message) => handler(message);
+  ipcRenderer.on(channel, listener);
+  return () => ipcRenderer.removeListener(channel, listener);
+};
+contextBridge.exposeInMainWorld('phoneAPI', {
+  start: () => ipcRenderer.invoke('phone:start'),
+  stop: () => ipcRenderer.invoke('phone:stop'),
+  status: () => ipcRenderer.invoke('phone:status'),
+  publish: (news) => ipcRenderer.invoke('phone:publish', news),
+  onStatus: listen('phone:status'),
+  onCommand: listen('phone:command'),
+});

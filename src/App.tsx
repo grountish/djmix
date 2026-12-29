@@ -2,9 +2,11 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import { useApp, type TrackPatch } from '@/store/AppContext';
 import { dedupeTracks, trackKey } from '@/store/library';
 import { usePlaylists } from '@/store/usePlaylists';
+import { usePhoneRemote } from '@/store/usePhoneRemote';
 import { Browser, Deck, Mixer, Settings } from '@/components';
 import { BadMixButton } from '@/components/BadMixButton';
 import { NextMix } from '@/components/NextMix';
+import { PhoneDialog } from '@/components/PhoneDialog';
 import { TempoHoldControl } from '@/components/TempoHoldControl';
 import { SYNC_MODES } from '@/audio/engine/sync';
 import { MIX_STYLES, type MixStyle } from '@/audio/mix/mixPoints';
@@ -43,6 +45,7 @@ export function App() {
   const { state, actions } = useApp();
   const { playlists, autoId: autoPlaylistId, actions: playlistActions } = usePlaylists();
   useAutoDj(playlists.find((p) => p.id === autoPlaylistId) ?? null);
+  const phone = usePhoneRemote();
 
   // Returns a patch rather than the track: by the time the analysis is done, the copy it started
   // from may be stale (a waveform attached, a correction made).
@@ -78,6 +81,7 @@ export function App() {
 
   const [isLibraryReady, setIsLibraryReady] = useState(false);
   const [showSettings, setShowSettings] = useState(false);
+  const [showPhone, setShowPhone] = useState(false);
 
   /** Imports the files the user picks; into a playlist too, when given one, whether or not the library had them. */
   const handleImport = useCallback(async (playlistId: string | null) => {
@@ -344,6 +348,14 @@ export function App() {
         <span className="topbar-meta">
           {analysing > 0 ? `Analysing ${analysing} of ${state.tracks.length}` : `${state.tracks.length} tracks`}
         </span>
+        {phone.available && (
+          <button
+            className={`nextmix-btn ${phone.status.on ? 'set' : ''}`}
+            onClick={() => setShowPhone(true)}
+            title="The library and the queue on your phone">
+            PHONE{phone.status.phones > 0 ? ` · ${phone.status.phones}` : ''}
+          </button>
+        )}
         <button className="nextmix-btn" onClick={() => setShowSettings(true)} title="Audio output, sample rate and buffer">
           AUDIO
         </button>
@@ -453,6 +465,7 @@ export function App() {
       </footer>
 
       {showSettings && <Settings onClose={() => setShowSettings(false)} />}
+      {showPhone && <PhoneDialog phone={phone} onClose={() => setShowPhone(false)} />}
     </div>
   );
 }

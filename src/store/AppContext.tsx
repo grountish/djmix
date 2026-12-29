@@ -159,6 +159,7 @@ type Action =
   | { type: 'SET_AUTOMIX_DIRECTION'; direction: TempoDirection }
   | { type: 'SET_MIX_STYLE'; style: MixStyle }
   | { type: 'SET_QUEUE'; queue: string[] }
+  | { type: 'EDIT_QUEUE'; edit: (queue: string[]) => string[] }
   | { type: 'MARK_PLAYED'; trackId: string }
   | { type: 'SET_AUTOMIX_NEXT'; next: NextMix | null }
   | { type: 'SET_MIX_START_BAR'; startBar: MixStartBar | null };
@@ -468,6 +469,11 @@ function reducer(state: AppState, action: Action): AppState {
     case 'SET_QUEUE':
       return { ...state, queue: action.queue };
 
+    case 'EDIT_QUEUE': {
+      const queue = action.edit(state.queue);
+      return queue === state.queue ? state : { ...state, queue };
+    }
+
     case 'MARK_PLAYED':
       return state.played.includes(action.trackId)
         ? state
@@ -544,6 +550,8 @@ interface AppContextValue {
     triggerAutomix: (timing?: MixTiming) => void;
     /** Hands control back to the user (see releaseAutomix). */
     releaseAutomix: (reason: string) => void;
+    /** Changes the queue as it is by then: several edits in a row build on each other. */
+    editQueue: (edit: (queue: string[]) => string[]) => void;
     addToQueue: (trackId: string) => void;
     removeFromQueue: (trackId: string) => void;
     moveInQueue: (trackId: string, offset: number) => void;
@@ -790,6 +798,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const clearFx = useCallback((deck: 'A' | 'B') => {
     dispatch({ type: 'SET_DECK_FX', deck, fx: releaseDeckFx(deck) });
   }, []);
+
+  const editQueue = useCallback((edit: (queue: string[]) => string[]) => dispatch({ type: 'EDIT_QUEUE', edit }), []);
 
   const actions: AppContextValue['actions'] = {
     addTracks: useCallback((tracks: Track[]) => {
@@ -1259,17 +1269,14 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
 
     releaseAutomix,
 
+    editQueue,
+
     addToQueue: useCallback(
-      (trackId: string) => {
-        if (!state.queue.includes(trackId)) dispatch({ type: 'SET_QUEUE', queue: [...state.queue, trackId] });
-      },
-      [state.queue],
+      (trackId: string) => editQueue((queue) => (queue.includes(trackId) ? queue : [...queue, trackId])),
+      [editQueue],
     ),
 
-    removeFromQueue: useCallback(
-      (trackId: string) => dispatch({ type: 'SET_QUEUE', queue: state.queue.filter((id) => id !== trackId) }),
-      [state.queue],
-    ),
+    removeFromQueue: useCallback((trackId: string) => editQueue((queue) => queue.filter((id) => id !== trackId)), [editQueue]),
 
     moveInQueue: useCallback(
       (trackId: string, offset: number) => {
@@ -1284,8 +1291,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     ),
 
     placeInQueue: useCallback(
-      (trackId: string, before: string | null) => dispatch({ type: 'SET_QUEUE', queue: placeInQueue(state.queue, trackId, before) }),
-      [state.queue],
+      (trackId: string, before: string | null) => editQueue((queue) => placeInQueue(queue, trackId, before)),
+      [editQueue],
     ),
 
     smartOrderQueue: useCallback(() => {
