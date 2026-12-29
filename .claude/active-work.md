@@ -10,6 +10,18 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session 4ff3fd94 — the phone lists the best next tracks first — DONE `a9e0056` (2026-12-29)
+
+`phoneLive` (phoneQueue.ts) ranks what isn't queued, played or on a deck for after the last track Auto gets to
+(`walkQueue`); `phone.js` changes the order only at the top of the list. Every file is free.
+
+For whoever is on the uncommitted "prepared Auto" work: `PHONE_RULES` in `App.tsx`, its two imports and
+`usePhoneRemote(PHONE_RULES)` belong in your commit (they replace the `canFollow` lines named below). With them the phone
+ranks with `rankTracks`, like the browser's ☆; committed without them, it ranks with `suggestNext`.
+
+Seen at 11:22, not mine: `mixPoints.test.ts` › "finds a vocal-free phrase…" and `planner.test.ts` › "budgets roughly
+30 seconds…" failing while those files were being edited. No app bundle was installed from that state.
+
 ## Session 4ff3fd94 — the queue on a phone — DONE `3cccf2d` (2026-12-29)
 
 PHONE in the top bar serves a page on the local network (`electron/phoneRemote.cjs`, `electron/phone/*`); the window
