@@ -10,6 +10,12 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — installed app in /Applications — DONE `1a9e1ad` (2026-12-29)
+
+`npm run install:mac` builds the working tree (uncommitted work included) and puts "DJ Mix.app" in /Applications. The
+installed copy shares userData with `npm run dev`: only one opens at a time (`electron/main.js`). localStorage is not
+shared between the two (file:// against localhost). Every file is free.
+
 ## Session e197f950 — deck effects rebuilt (sound + controls) — DONE `858b7f0` (2026-12-29)
 
 New effect engine (`engine/fx.ts`, `engine/fxNodes.ts`, `fxEngine.ts`: several effects at once, bass kept clean, repeats
