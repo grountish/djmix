@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { crossfaderGains, eqGainToKnob, eqKnobToGain, filterKnobToCutoffs } from './curves';
+import { crossfaderGains, eqGainToKnob, eqKnobToGain, filterKnobToCutoffs, loudnessTrimDb, TARGET_LUFS } from './curves';
 
 describe('crossfaderGains', () => {
   it('plays both decks at full level in the centre and one at each side', () => {
@@ -18,6 +18,18 @@ describe('crossfaderGains', () => {
   it('clamps positions outside -1..1', () => {
     expect(crossfaderGains(-3)).toEqual(crossfaderGains(-1));
     expect(crossfaderGains(3)).toEqual(crossfaderGains(1));
+  });
+});
+
+describe('loudnessTrimDb', () => {
+  it('brings old quiet recordings and modern loud ones to one loudness', () => {
+    for (const lufs of [-25.8, -20, -14, -9.9, -5.8]) expect(lufs + loudnessTrimDb(lufs)).toBeCloseTo(TARGET_LUFS, 9);
+  });
+
+  it('leaves unknown loudness alone and raises near-silence by no more than 12 dB', () => {
+    expect(loudnessTrimDb(undefined)).toBe(0);
+    expect(loudnessTrimDb(-Infinity)).toBe(0);
+    expect(loudnessTrimDb(-50)).toBe(12);
   });
 });
 

@@ -31,6 +31,8 @@ export interface TrackSpec {
   bpm?: number;
   /** A kick (no bassline) in the intro: the loop style holds it on a loop. */
   kickIntro?: boolean;
+  /** Recording level, 0…1; 0.5 by default. */
+  level?: number;
 }
 
 /** Synthesises the tracks in the page (8-bar intro, body, 8-bar kick-only outro) and adds them. */
@@ -52,7 +54,7 @@ export function addTracks(page: Page, specs: TrackSpec[]): Promise<{ contextStat
       // The sink change leaves the context suspended until it is resumed again.
       await ctx.resume();
     }
-    const make = ({ id, bodyBars, kickIntro, bpm = 128 }: TrackSpec) => {
+    const make = ({ id, bodyBars, kickIntro, bpm = 128, level = 0.5 }: TrackSpec) => {
       const synth = synthesizeTrack({
         bpm,
         firstDownbeat: 0.25,
@@ -67,7 +69,7 @@ export function addTracks(page: Page, specs: TrackSpec[]): Promise<{ contextStat
       for (let c = 0; c < 2; c++) {
         const out = buffer.getChannelData(c);
         const src = synth.channels[c];
-        for (let i = 0; i < src.length; i++) out[i] = src[i] * 0.5;
+        for (let i = 0; i < src.length; i++) out[i] = src[i] * level;
       }
       return {
         id,

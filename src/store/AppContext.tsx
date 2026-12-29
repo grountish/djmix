@@ -293,6 +293,8 @@ function reducer(state: AppState, action: Action): AppState {
           loading: null,
           cuePoint: null,
           loop: null,
+          // The GAIN knob was set for the track before; the auto trim covers this one.
+          trimDb: 0,
           playback: {
             ...state[deckKey].playback,
             currentTime: 0,
@@ -864,8 +866,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
         heldDecks.current.delete(deck);
         handPitched.current.delete(deck);
         setDeckPlaybackRate(deck, 1);
-        const deckState = deck === 'A' ? stateRef.current.deckA : stateRef.current.deckB;
-        setDeckAutoGain(deck, track.analysis?.loudness.integratedLufs, deckState.trimDb);
+        setDeckAutoGain(deck, track.analysis?.loudness.integratedLufs);
         wireLoop(deck);
         dispatch({ type: 'SET_DECK_LOOP', deck, loop: null });
         dispatch({ type: 'SET_DECK_PLAYBACK_RATE', deck, rate: 1 });

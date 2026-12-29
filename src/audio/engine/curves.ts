@@ -2,10 +2,14 @@ export function clamp(value: number, min: number, max: number): number {
   return Math.max(min, Math.min(max, value));
 }
 
-/** Loudness every track is trimmed towards; the master limiter catches what's left. */
-export const TARGET_LUFS = -11;
+/**
+ * Loudness every track is trimmed towards; the master limiter catches what's left. Older
+ * recordings (-20 LUFS and below, with peaks up to 20 dB above that) reach -14 nearly
+ * unlimited; at -11 the limiter would flatten their drums. Modern ones are turned down to it.
+ */
+export const TARGET_LUFS = -14;
 const MAX_TRIM_CUT_DB = -12;
-const MAX_TRIM_BOOST_DB = 6;
+const MAX_TRIM_BOOST_DB = 12;
 
 /**
  * Trim (dB) that brings a track of `integratedLufs` to the target, within the trim's range.

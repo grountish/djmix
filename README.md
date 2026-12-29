@@ -33,7 +33,7 @@ A DJ-style track analysis and BPM-based mixing application built with Electron, 
   - **Key Lock**: Keeps the key while the tempo changes (Signalsmith Stretch), with optional semitone shift
 - **3-Band Isolator EQ**: Linkwitz-Riley crossovers at 200 Hz / 2.5 kHz, full kill per band, flat at unity
 - **DJ Filter**: One knob, low-pass to the left, high-pass to the right
-- **Auto Gain**: Each track is trimmed towards -11 LUFS from its measured loudness
+- **Auto Gain**: Each track is trimmed towards -14 LUFS from its measured loudness; the GAIN knob adds to it until the next track
 - **Master Limiter**: Lookahead brickwall limiter, -1.5 dBFS ceiling
 - **Crossfader**: Both decks at full level in the centre, quarter-cosine fade towards each side
 - **Planned Transitions (Mix)**: Phrase-aligned EQ blends (32/16/8 bars) with a bass swap on a downbeat, tempos meeting halfway, optional ±1 semitone key shift, beat-locked on the audio clock

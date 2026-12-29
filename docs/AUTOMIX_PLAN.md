@@ -222,7 +222,7 @@ labels on real arrangements. Deck sync for drifting tracks uses anchors in Phase
 - Signalsmith quirks handled: it keeps only one pending change (each `schedule()` replaces later
   ones), and its inactive state crashes without an input, so idle decks are "parked" (playing
   silence) instead of stopped; offline renders call `settled()` before rendering on.
-- Mix graph per deck: trim (auto-gain to -11 LUFS, -12…+6 dB) → LR4 3-band isolator
+- Mix graph per deck: trim (auto-gain to -14 LUFS, -12…+12 dB) → LR4 3-band isolator
   (200 Hz / 2.5 kHz, flat to 0.00 dB, low kill -66 dB @30 Hz / -42 dB @60 Hz) → DJ filter →
   fader → crossfader → master → lookahead limiter (5 ms, ceiling -1.5 dBFS sample peak).
 - UI: HI/MID/LOW + FLT per channel (double-click resets), Key Lock button, playing BPM shown
