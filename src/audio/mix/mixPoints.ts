@@ -240,8 +240,8 @@ const DEAD_AIR_DB = 20;
 const SILENT_DB = 30;
 /** Per bar the incoming drop comes after the swap: the energy should carry on, not wait. */
 const DROP_DELAY_WEIGHT = 0.05;
-/** Intro bars before the first phrase line that are played rather than skipped. */
-const MAX_PICKUP_BARS = 2;
+/** Bars before the first phrase line that are played rather than skipped: all of them. */
+const MAX_PICKUP_BARS = PHRASE_BARS - 1;
 /** Per bar of the incoming track skipped past its first drop. */
 const SKIP_WEIGHT = 0.05;
 /**
@@ -521,20 +521,20 @@ export function chooseMixPoints(input: MixPointInput): MixPoints {
   }
 
   if (best) {
-    // A short pickup before the incoming track's first phrase line (a bar or two of intro)
-    // comes along: both tracks start that much earlier, so the phrase lines still coincide.
-    const pickup =
-      best.incomingStartBar === gridIn.pickup &&
-      gridIn.pickup > 0 &&
-      gridIn.pickup <= MAX_PICKUP_BARS &&
-      best.outgoingStartBar - gridIn.pickup >= earliest
-        ? gridIn.pickup
-        : 0;
     // A cue on an irregular section (a 4-bar kick intro before the drop, say) would put every
     // phrase after it off the outgoing grid. The incoming track still enters there, but the
     // outgoing starts that many bars before its own line, so the incoming's regular grid lands
     // on the outgoing lines from its first regular line on (a pickup of up to half a phrase).
-    const shift = pickup > 0 || best.incomingLoop || best.outgoingLoop ? 0 : bridgeableLead(gridIn, best.incomingStartBar, best.outgoingStartBar, earliest);
+    const shift = best.incomingLoop || best.outgoingLoop ? 0 : bridgeableLead(gridIn, best.incomingStartBar, best.outgoingStartBar, earliest);
+    // A lead-in before the incoming track's first phrase line (a bar of pickup, four bars of
+    // drums) comes along: both tracks start that much earlier, so the phrase lines still coincide.
+    const pickup =
+      best.incomingStartBar === gridIn.pickup &&
+      gridIn.pickup > 0 &&
+      gridIn.pickup <= MAX_PICKUP_BARS &&
+      best.outgoingStartBar - shift - gridIn.pickup >= earliest
+        ? gridIn.pickup
+        : 0;
     return {
       overlapBars: best.overlapBars + pickup + shift,
       outgoingStartBar: best.outgoingStartBar - pickup - shift,

@@ -114,3 +114,33 @@ describe('DeckPlayer.scheduleJump', () => {
     expect(deck.currentTime()).toBe(1.5);
   });
 });
+
+describe('a file cut a hair after its first beat', () => {
+  it('starts and jumps that much later, in step with the beat', async () => {
+    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 1, length: 4 * SAMPLE_RATE, sampleRate: SAMPLE_RATE });
+    const deck = new DeckPlayer(ctx, ctx.destination);
+    await deck.load(rampBuffer(ctx, 4));
+    deck.seek(-0.05);
+    expect(deck.currentTime()).toBe(0);
+    deck.setRate(1.25);
+    deck.play(1);
+    const at = deck.scheduleJump(2, -0.05);
+    expect(at).toBeCloseTo(2 + 0.05 / 1.25, 2);
+    const out = (await ctx.startRendering()).getChannelData(0);
+    const sampleAt = (t: number) => out[Math.round(t * SAMPLE_RATE)];
+    expect(sampleAt(1.03)).toBe(0);
+    // As if the track had been at -0.05 s at the start, and at the jump.
+    expect(sampleAt(1.5)).toBeCloseTo(-0.05 + 0.5 * 1.25, 3);
+    expect(sampleAt(2.5)).toBeCloseTo(-0.05 + 0.5 * 1.25, 3);
+  });
+
+  it('takes anything further back for the start of the track', async () => {
+    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 1, length: SAMPLE_RATE, sampleRate: SAMPLE_RATE });
+    const deck = new DeckPlayer(ctx, ctx.destination);
+    await deck.load(rampBuffer(ctx, 4));
+    deck.seek(-3);
+    deck.play(0);
+    const out = (await ctx.startRendering()).getChannelData(0);
+    expect(out[Math.round(0.5 * SAMPLE_RATE)]).toBeCloseTo(0.5, 3);
+  });
+});

@@ -188,13 +188,17 @@ describe('applyOverrides', () => {
     expect(applyOverrides(analysis, { gridOffsetMs: 10 }).bars.lowDb).toHaveLength(135);
   });
 
-  it('an offset pushing the first downbeat before 0 s moves it to the next bar', () => {
+  it('an offset pushing the first downbeat well before 0 s moves it to the next bar', () => {
     const analysis = makeAnalysis({ firstBeatTime: 0.003 });
-    const result = applyOverrides(analysis, { gridOffsetMs: -5 }, analysedEnd(analysis));
-    expect(result.firstBeatTime).toBeCloseTo(1.998, 12);
+    const result = applyOverrides(analysis, { gridOffsetMs: -120 }, analysedEnd(analysis));
+    expect(result.firstBeatTime).toBeCloseTo(1.883, 12);
     expect(result.bars.lowDb).toHaveLength(135);
-    expect(result.bars.lowDb[0]).toBe(analysis.bars.lowDb[1]);
     expect(phraseStarts(result)).toEqual([0, 15, 47, 71, 119]);
+
+    // A hair before 0 s the file only lacks the start of the beat: it stays the first downbeat.
+    const cut = applyOverrides(analysis, { gridOffsetMs: -5 }, analysedEnd(analysis));
+    expect(cut.firstBeatTime).toBeCloseTo(-0.002, 12);
+    expect(phraseStarts(cut)).toEqual(phraseStarts(analysis));
   });
 
   it('drifting tracks: anchors follow the tempo, the downbeat and the offset', () => {
@@ -238,9 +242,9 @@ describe('applyOverrides', () => {
             const count = result.bars.lowDb.length;
 
             expect(result.bpm).toBe(120 * tempoMultiplier);
-            // First downbeat at or after 0 s, on the corrected grid.
-            expect(result.firstBeatTime).toBeGreaterThanOrEqual(-1e-9);
-            expect(result.firstBeatTime).toBeLessThan(bar + 1e-9);
+            // The file's first downbeat, give or take a hair before 0 s, on the corrected grid.
+            expect(result.firstBeatTime).toBeGreaterThanOrEqual(-0.1 - 1e-9);
+            expect(result.firstBeatTime).toBeLessThan(bar - 0.1 + 1e-9);
             const draft = firstBeatTime + downbeatShift * 0.5 + gridOffsetMs / 1000;
             const bars = (result.firstBeatTime - draft) / bar;
             expect(bars).toBeCloseTo(Math.round(bars), 9);

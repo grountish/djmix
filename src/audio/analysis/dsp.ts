@@ -214,6 +214,17 @@ export function median(values: ArrayLike<number>): number {
   return sorted.length % 2 ? sorted[mid] : (sorted[mid - 1] + sorted[mid]) / 2;
 }
 
+/** Samples below this share of the loudest one are silence, or the noise of a record before the music. */
+const FIRST_SOUND_LEVEL = 0.05;
+
+/** Where the music begins, in seconds. */
+export function firstSoundTime(samples: Float32Array, sampleRate: number): number {
+  let peak = 0;
+  for (const sample of samples) peak = Math.max(peak, Math.abs(sample));
+  const index = samples.findIndex((sample) => Math.abs(sample) >= FIRST_SOUND_LEVEL * peak);
+  return Math.max(0, index) / sampleRate;
+}
+
 export function percentile(values: ArrayLike<number>, p: number): number {
   const sorted = Array.from(values).sort((a, b) => a - b);
   if (sorted.length === 0) return 0;

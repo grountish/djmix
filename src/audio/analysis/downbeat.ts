@@ -1,4 +1,6 @@
 import type { BeatClock } from './beatClock';
+import { audibleAt, changeColumns, changeGains } from './change';
+import { powerToDb } from './dsp';
 import { frameAt, type SpectralFeatures } from './spectrum';
 
 /*
@@ -14,6 +16,11 @@ import { frameAt, type SpectralFeatures } from './spectrum';
  *   when the backbeat is unclean (a stomp on 1 and 3, a broken beat).
  * Both of the last two are in z units of the track's own onsets, so a clean backbeat or a
  * clear accent outweighs the arrangement cues, and a faint one doesn't.
+ *
+ * And a witness for close calls: most files begin on the one, so a first sound right on a beat
+ * tips a near tie. Together with the arrangement's big changes it overrules the rest: when
+ * those fall on the beats counted from the first sound, claps that say otherwise are a half-time
+ * snare or a fill (a file that begins with a pickup has its changes on the other cues' ones).
  */
 /** Beats compared on each side of a candidate bar line: a bar, and a half bar. */
 const LONG_CONTEXT_BEATS = 4;
@@ -21,16 +28,28 @@ const SHORT_CONTEXT_BEATS = 2;
 /** Vote weights of the backbeat clarity and the kick accent (z units). */
 const BACKBEAT_WEIGHT = 1;
 const ACCENT_WEIGHT = 0.5;
+/** Vote of the first sound, when it sits on a beat (give or take this much of one). */
+const FIRST_SOUND_WEIGHT = 0.4;
+const ON_BEAT = 0.2;
+/** Share of all change the first sound's ones must hold over the other cues' to overrule them. */
+const OVERRULE_SHARE = 0.2;
+/** The big changes: this many beats compared on each side, enough of them heard. */
+const CHANGE_SCALES = [8, 16];
+const CHANGE_CONTEXT_BEATS = 8;
+const HEARD_BEATS = 16;
+const HEARD_SHARE = 0.9;
 const PHASES = [0, 1, 2, 3];
 
 /**
  * Picks which beat of each group of four is the downbeat (phase = beat index mod 4), with a
- * confidence from the margin over the runner-up (0 when two phases tie).
+ * confidence from the margin over the runner-up (0 when two phases tie). `firstSound` is where the
+ * file's music begins, in seconds.
  */
 export function findDownbeatPhase(
   spectral: SpectralFeatures,
   clock: BeatClock,
   duration: number,
+  firstSound?: number,
 ): { phase: number; confidence: number } {
   const firstBeat = Math.ceil(clock.beatAt(0) - 1e-9);
   const beats = Math.floor(clock.beatAt(duration)) - firstBeat;
@@ -40,6 +59,9 @@ export function findDownbeatPhase(
   const bands = [new Float64Array(beats), new Float64Array(beats), new Float64Array(beats)];
   const clap = new Float64Array(beats);
   const kick = new Float64Array(beats);
+  // Strongest low and mid onset anywhere in the beat.
+  const lowHit = new Array<number>(beats).fill(0);
+  const midHit = new Array<number>(beats).fill(0);
 
   for (let i = 0; i < beats; i++) {
     const start = frameAt(spectral, clock.timeOf(firstBeat + i));
@@ -52,6 +74,8 @@ export function findDownbeatPhase(
       power[0] += spectral.lowPower[f];
       power[1] += spectral.midPower[f];
       power[2] += spectral.highPower[f];
+      lowHit[i] = Math.max(lowHit[i], spectral.fluxLow[f]);
+      midHit[i] = Math.max(midHit[i], spectral.fluxMid[f]);
       count++;
     }
     chroma.push(vector);
@@ -127,6 +151,16 @@ export function findDownbeatPhase(
   const scores = PHASES.map(
     (p) => scaled(sectionChange)[p] + scaled(barChange)[p] + BACKBEAT_WEIGHT * backbeatVote[p] + ACCENT_WEIGHT * accent[p],
   );
+  const begins = firstSound === undefined ? undefined : phaseOf(clock.beatAt(firstSound));
+  if (begins !== undefined) {
+    scores[begins] += FIRST_SOUND_WEIGHT;
+    const heard = PHASES.reduce((a, b) => (scores[b] > scores[a] ? b : a));
+    if (heard !== begins) {
+      const changes = bigChanges();
+      const lead = changes[begins] - changes[heard];
+      if (lead >= OVERRULE_SHARE) return { phase: begins, confidence: Math.min(1, lead) };
+    }
+  }
   const order = [...PHASES].sort((a, b) => scores[b] - scores[a]);
   const best = scores[order[0]];
   const second = scores[order[1]];
@@ -134,6 +168,32 @@ export function findDownbeatPhase(
     phase: order[0],
     confidence: Math.max(0, Math.min(1, (best - second) / (Math.abs(best) + Math.abs(second) + 1e-9))),
   };
+
+  /** Share of the track's big changes on the ones of each phase. */
+  function bigChanges(): number[] {
+    const levels = bands.map((band) => Array.from(band, (v) => 10 * v));
+    const audible = audibleAt(levels[0].map((_, i) => powerToDb(levels.reduce((sum, db) => sum + 10 ** (db[i] / 10), 0))));
+    const meanOf = (column: number[], from: number) => (column[from] + column[from + 1]) / 2;
+    const gains = changeGains(changeColumns(levels, [lowHit.map(Math.sqrt), midHit.map(Math.sqrt)]), {
+      scales: CHANGE_SCALES,
+      context: CHANGE_CONTEXT_BEATS,
+      // Two beats against the two before: kick and clap alternate from beat to beat.
+      atOnce: (column, beat) => meanOf(column, beat) - meanOf(column, beat - 2),
+      reach: 2,
+      counts: (beat) => {
+        const around = audible.slice(Math.max(0, beat - HEARD_BEATS), beat + HEARD_BEATS);
+        return beat <= beats - HEARD_BEATS && around.filter(Boolean).length >= HEARD_SHARE * around.length;
+      },
+    });
+    const total = gains.reduce((sum, gain) => sum + gain, 0) || 1;
+    return PHASES.map((phase) => gains.reduce((sum, gain, i) => (position(i, phase) === 0 ? sum + gain : sum), 0) / total);
+  }
+}
+
+/** The phase whose ones include the beat at `beat`; undefined between beats. */
+function phaseOf(beat: number): number | undefined {
+  const nearest = Math.round(beat);
+  return Math.abs(beat - nearest) <= ON_BEAT ? ((nearest % 4) + 4) % 4 : undefined;
 }
 
 /** The cue divided by its largest magnitude over the phases, so each cue votes in [-1, 1]. */

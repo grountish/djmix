@@ -352,3 +352,28 @@ labels on real arrangements. Deck sync for drifting tracks uses anchors in Phase
   (`OLDEST_USABLE_ANALYSIS`).
 - **Tools**: `mixset --now SECONDS` renders Mix now with that much of the track left,
   `mixset --hold BPM` a held set; `e2e/mixNow.spec.ts` plays it live.
+
+### Where the phrases start — done (2026-12-29)
+
+Reported on "Disco Club 2": the next track came in a bar late. Its phrase lines ran 1, 9, 17…
+although its sections change on 4, 12, 44, 52. On the 154-track library 107 tracks started off
+bar 0, most of them for no musical reason. Three causes, three changes (`ANALYZER_VERSION = 14`):
+
+- **Phrase lines** (`change.ts`, `structure.ts`): changes near the start were measured against one
+  or two bars of "before", so any second bar looked new, and moving the first line was free. Now a
+  change needs 4 bars on either side, is read twice (how different the two sides are, and how much
+  of that arrives in the one bar and stays), and the first line is settled by all changes together
+  with a bonus for bar 0 (`FILE_START_BONUS`) and for the earlier of two lines 4 bars apart.
+- **The one** (`downbeat.ts`): the file's first sound, when it is right on a beat, tips a near tie,
+  and overrules claps on 1 and 3 when the big changes fall on its ones as well ("Fields",
+  "You & I"). 12 tracks moved, all with a downbeat confidence of 0.2 or less.
+- **Files cut a hair after the first beat** (up to 0.1 s, `firstBeatOf`): that beat is beat 0 at a
+  slightly negative time instead of losing the bar. `DeckPlayer` starts, and jumps back, that much
+  later (`MAX_LEAD_IN`), so the beat lock holds; the drum lag of a bridge may use it too.
+- **Lead-ins** before the first line (4 bars of drums, say) are played whatever their length
+  (`MAX_PICKUP_BARS`), with the outgoing track starting the blend that much earlier.
+
+Checked against the block starts of 58 tracks, read by eye off their split parts: 38 right before,
+56 after. On 663 planned pairs from the library, blends in which both tracks' blocks meet went
+from 31 to 49 of the 51 that can be checked, and mixes that lose the first bars of the incoming
+track from 211 to 7. Open: "Wear Me Down" (really starts on 2) and "Claim It" (on 1).

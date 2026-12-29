@@ -1,5 +1,5 @@
 /** Bumped whenever analysis output changes, so cached results are recomputed. */
-export const ANALYZER_VERSION = 12;
+export const ANALYZER_VERSION = 14;
 /**
  * Oldest version whose results can still be mixed with while a track waits to be re-analysed:
  * the same beat grid, only section labels differ since.

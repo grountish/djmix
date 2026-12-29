@@ -163,9 +163,10 @@ export class TransitionRunner {
         } else {
           if (command.at - now > SEND_AHEAD || now < this.pendingUntil[deck]) break;
           const player = this.deckFor(deck).player;
-          if (command.kind === 'jump') player.scheduleJump(command.at, command.trackTime!, command.rate!);
-          else player.scheduleRate(command.at, command.rate!);
-          this.pendingUntil[deck] = command.at;
+          this.pendingUntil[deck] =
+            command.kind === 'jump'
+              ? player.scheduleJump(command.at, command.trackTime!, command.rate!)
+              : player.scheduleRate(command.at, command.rate!);
         }
         queue.shift();
       }

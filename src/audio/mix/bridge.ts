@@ -146,7 +146,7 @@ function planStyle(plan: TransitionPlan, from: SplitTrack, to: SplitTrack, optio
     kickSwapBar: swap,
     ...(isBreak ? { outgoingLoop: { startBar: exit.bar - exit.loopBars, bars: exit.loopBars } } : {}),
     incomingLoop: { startBar: entry, bars: DRUM_LOOP_BARS, repeats: BRIDGE_BARS / DRUM_LOOP_BARS },
-    incomingLagBeats: trackClock(incoming.analysis).timeOf(entry * 4 + lag) < 0 ? 0 : lag,
+    incomingLagBeats: lag,
     // Their keys never sound together.
     incomingSemitones: 0,
     harmonic: plan.harmonic,

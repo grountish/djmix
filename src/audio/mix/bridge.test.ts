@@ -168,9 +168,9 @@ describe('drums off their grid', () => {
     const ms = (from: SplitTrack, to: SplitTrack) => bridgePlan(blend(), from, to, atEnd)!.incomingLagBeats! * 500;
     expect(Math.abs(ms(OUTGOING, late) - 12)).toBeLessThan(1.5);
     expect(Math.abs(ms(OUTGOING, INCOMING))).toBeLessThan(1.5);
-    // Not before the start of the file, though.
+    // From the first bar of the file too: the deck starts a little later (see DeckPlayer.seek).
     const lateOut = song([...repeat(4, BEAT), ...repeat(100, SUNG)], { late: 12 });
     expect(Math.abs(ms(lateOut, INCOMING) + 12)).toBeLessThan(1.5);
-    expect(ms(lateOut, song(repeat(80, SUNG)))).toBe(0);
+    expect(Math.abs(ms(lateOut, song(repeat(80, SUNG))) + 12)).toBeLessThan(1.5);
   });
 });

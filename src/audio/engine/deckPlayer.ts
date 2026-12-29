@@ -25,6 +25,11 @@ const GATE_FADE = 0.005;
  * its own jumps over its analysis window and needs none.
  */
 export const JUMP_FADE = 0.005;
+/**
+ * A track can be cued or sent this far (seconds) before its first sample, on a beat the file was
+ * cut just after: it then starts that much later, in step with the beat. Further back is its start.
+ */
+const MAX_LEAD_IN = 0.2;
 
 /** One buffer source with its own gain, so a jump can fade it out under the next one. */
 interface Voice {
@@ -66,6 +71,7 @@ export class DeckPlayer {
   private rate = 1;
   private keyLock = false;
   private semitones = 0;
+  /** Where the next start plays from; a hair before 0 s it begins that much later (see MAX_LEAD_IN). */
   private pausedAt = 0;
   private playing = false;
   private endTimer: ReturnType<typeof setTimeout> | null = null;
@@ -203,7 +209,8 @@ export class DeckPlayer {
    */
   play(when?: number): boolean {
     if (!this.buffer || this.playing) return false;
-    this.startOutput(when ?? this.nextChangeTime(), this.pausedAt);
+    const leadIn = Math.max(0, -this.pausedAt) / this.rate;
+    this.startOutput((when ?? this.nextChangeTime()) + leadIn, Math.max(0, this.pausedAt));
     this.playing = true;
     return true;
   }
@@ -224,7 +231,7 @@ export class DeckPlayer {
   seek(time: number): void {
     const target = clamp(time, 0, this.duration);
     if (!this.playing) {
-      this.pausedAt = target;
+      this.pausedAt = time < -MAX_LEAD_IN ? 0 : Math.min(time, this.duration);
       return;
     }
     // Hand over from the old output to the new one at the same instant: no gap.
@@ -274,7 +281,8 @@ export class DeckPlayer {
    * The jump lands on a render-quantum edge up to a block after `time`; the target moves on by
    * the same distance, so the track stays in step with the clock `time` was taken from (a
    * loop's wraps would otherwise drift later by up to a block each, and the old source would
-   * play that much past a loop's end, into the next beat's attack).
+   * play that much past a loop's end, into the next beat's attack). A target a hair before 0 s is met by jumping to 0 s that
+   * much later.
    */
   scheduleJump(time: number, trackTime: number, rate: number = this.rate): number {
     const at = alignToRenderQuantum(time, this.ctx.sampleRate);
@@ -283,6 +291,7 @@ export class DeckPlayer {
       this.pausedAt = clamp(trackTime, 0, this.duration);
       return at;
     }
+    if (trackTime < 0 && trackTime >= -MAX_LEAD_IN) return this.scheduleJump(time - trackTime / rate, 0, rate);
 
     const now = this.ctx.currentTime;
     while (this.anchors.length > 1 && this.anchors[1].ctxTime <= now) this.anchors.shift();
@@ -338,7 +347,7 @@ export class DeckPlayer {
   }
 
   currentTime(): number {
-    if (!this.playing) return this.pausedAt;
+    if (!this.playing) return Math.max(0, this.pausedAt);
     const now = this.ctx.currentTime;
     return Math.min(trackTimeAt(this.anchorAt(now), now), this.duration);
   }

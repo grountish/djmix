@@ -60,6 +60,55 @@ describe('track analysis', () => {
     ]);
   });
 
+  it('counts the phrases from the first bar when the drums come in a bar later', () => {
+    // One bar of chords, then the drums: a change, but the phrases run from bar 0.
+    const track = synthesizeTrack({
+      bpm: 124,
+      firstDownbeat: 0.2,
+      sections: [{ bars: 1, chords: true }, { bars: 15, kick: true, hats: true, chords: true }, { bars: 32, ...FULL }, { bars: 16, kick: true, hats: true }],
+    });
+    expect(analyzeAudio(track.channels, track.sampleRate).phrases.map((p) => p.startBar)).toEqual([0, 16, 48]);
+  });
+
+  it('gives a 4-bar lead-in its own section, and leaves out fades at either end', () => {
+    const track = synthesizeTrack({
+      bpm: 124,
+      firstDownbeat: 0.2,
+      sections: [{ bars: 4, kick: true }, { bars: 16, kick: true, hats: true, bass: true }, { bars: 32, ...FULL }, { bars: 18, kick: true, hats: true }],
+    });
+    const { sampleRate } = track;
+    // The first and the last two bars fade in from and out to silence: the biggest changes there are.
+    const fade = Math.round(8 * (60 / 124) * sampleRate);
+    const faded = (samples: Float32Array) => samples.map((v, i) => v * Math.min(1, i / fade, (samples.length - i) / fade) ** 4);
+    const lines = analyzeAudio(track.channels.map(faded), sampleRate).phrases.map((p) => p.startBar);
+    // The 16 and 32 bars both have kick and bass: one section.
+    expect(lines.slice(0, 3)).toEqual([0, 4, 52]);
+  });
+
+  it('counts the first bar of a file cut a hair after its downbeat', () => {
+    const track = synthesizeTrack({ bpm: 123.45, firstDownbeat: 0.25, sections: HOUSE_ARRANGEMENT });
+    const cut = track.channels.map((c) => c.slice(Math.round(0.28 * track.sampleRate)));
+    const analysis = analyzeAudio(cut, track.sampleRate);
+    expect(analysis.firstBeatTime).toBeCloseTo(-0.03, 2);
+    expect(analysis.phrases.map((p) => p.startBar)).toEqual([0, 16, 48, 72, 120]);
+    expect(analysis.bars.lowDb.every(Number.isFinite)).toBe(true);
+  });
+
+  it('takes the first sound for the one when the sections agree, whatever the claps say', () => {
+    // Half-time claps, on 1 and 3: by them alone the one would be a beat off.
+    const bpm = 126;
+    const layer = (firstDownbeat: number, sections: SyntheticSection[]) => synthesizeTrack({ bpm, firstDownbeat, sections }).channels[0];
+    const music = layer(
+      0.02,
+      HOUSE_ARRANGEMENT.map((section) => ({ ...section, clap: false })),
+    );
+    const claps = layer(0.02 + 60 / bpm, [{ bars: 130, clap: true }]);
+    const mix = music.map((v, i) => v + (claps[i] ?? 0));
+    const analysis = analyzeAudio([mix, mix.slice()], 44100);
+    expect(Math.abs(barPhaseError(analysis.firstBeatTime, 0.02, bpm))).toBeLessThan(0.01);
+    expect(analysis.phrases[0].bars % 8).toBe(0);
+  });
+
   it('puts the beat on the claps, not on a harder off-beat bass stab', () => {
     // The stabs are louder and more percussive than the kick, so both the onset fold and the
     // punch rule would put the grid on the off-beats; the claps on 2 and 4 settle it.

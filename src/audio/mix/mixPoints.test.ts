@@ -69,13 +69,13 @@ describe('chooseMixPoints', () => {
 
   it('brings a 4-bar kick intro in half a phrase before the outgoing line, so the drop lands on it', () => {
     // 3 beatless bars, a 4-bar kick intro, then the drop: the incoming grid is regular from bar 7.
-    // The incoming enters on bar 3 while the outgoing is half a phrase before its line, the drop
+    // It is heard from its first bar while the outgoing is seven bars before its line, the drop
     // meets that line with the bass swap, and the phrase lines coincide from there on.
     const incoming = phrases(['intro', 3, { kick: false }], ['intro', 4, { bass: false }], ['drop', 96]);
     const points = chooseMixPoints({ ...input, incoming: { phrases: incoming, barCount: 103 } });
-    expect(points.incomingStartBar).toBe(3);
-    expect((points.outgoingStartBar + 4) % 8).toBe(0);
-    expect(points.overlapBars % 8).toBe(4);
+    expect(points.incomingStartBar).toBe(0);
+    expect((points.outgoingStartBar + 7) % 8).toBe(0);
+    expect(points.overlapBars % 8).toBe(7);
     expect(points.incomingStartBar + points.bassSwapBar).toBe(7);
     expect((points.outgoingStartBar + points.bassSwapBar) % 8).toBe(0);
   });
@@ -116,8 +116,9 @@ describe('chooseMixPoints', () => {
     // kick must cover the build, so the swap waits for the drop at bar 21.
     const incoming = phrases(['drop', 13], ['build', 8, { kick: false, bass: true }], ['drop', 176], ['outro', 25, { kick: false, bass: false }]);
     const points = chooseMixPoints({ ...input, incoming: { phrases: incoming, barCount: 222 } });
-    // Phrase lines run from bar 5 (13 − 8): the cue sits on the first one.
-    expect(points.incomingStartBar).toBe(5);
+    // Phrase lines run from bar 5 (13 − 8): they meet the outgoing ones, the bars before come along.
+    expect(points.incomingStartBar).toBe(0);
+    expect((points.outgoingStartBar + 5) % 8).toBe(0);
     expect(points.incomingStartBar + points.bassSwapBar).toBe(21);
   });
 
@@ -134,12 +135,23 @@ describe('chooseMixPoints', () => {
     expect((points.outgoingStartBar + points.bassSwapBar) % 8).toBe(0);
   });
 
-  it('keeps cues on the incoming phrase grid when the intro is longer than a pickup', () => {
-    // Five bars before the first phrase line: start on that line, not on bar 0.
-    const incoming = phrases(['intro', 5, { kick: false, bass: false }], ['drop', 64], ['outro', 16]);
-    const points = chooseMixPoints({ ...input, incoming: { phrases: incoming, barCount: 85 } });
-    expect(points.incomingStartBar).toBe(5);
-    expect(points.overlapBars).toBe(32);
+  it('plays a lead-in of several bars too, and still lands the phrases on the outgoing ones', () => {
+    // Four bars of drums before the first phrase line: they are heard, over the outgoing's last four.
+    for (const bars of [4, 5]) {
+      const incoming = phrases(['intro', bars, { kick: true, bass: false }], ['drop', 64], ['outro', 16]);
+      const points = chooseMixPoints({ ...input, incoming: { phrases: incoming, barCount: bars + 80 } });
+      expect(points.incomingStartBar).toBe(0);
+      expect(points.overlapBars).toBe(32 + bars);
+      expect((points.outgoingStartBar + bars) % 8).toBe(0);
+    }
+  });
+
+  it('skips the lead-in when there is no time left to play it', () => {
+    const incoming = phrases(['intro', 4, { kick: true, bass: false }], ['drop', 64], ['outro', 16]);
+    const outgoing = { ...input.outgoing, currentBar: 152 };
+    const points = chooseMixPoints({ ...input, timing: 'now', outgoing, incoming: { phrases: incoming, barCount: 84 } });
+    expect(points.incomingStartBar).toBe(4);
+    expect(points.outgoingStartBar % 8).toBe(0);
   });
 
   it('never cues past a quarter of the incoming track, even when a later drop would blend better', () => {
@@ -478,7 +490,7 @@ describe('chooseMixPoints', () => {
       for (const timing of ['end', 'now'] as const) {
         expect(chooseMixPoints({ ...loopInput, timing, style: 'blend', incoming }).incomingStartBar).toBeGreaterThan(13);
         const points = chooseMixPoints({ ...loopInput, timing, incoming });
-        expect(points.incomingStartBar).toBe(5);
+        expect(points.incomingStartBar).toBe(0);
         expect(points.incomingLoop).toMatchObject({ startBar: 5, bars: 8 });
       }
     });
@@ -504,7 +516,7 @@ describe('chooseMixPoints', () => {
       expect(chooseMixPoints({ ...input, incoming }).outgoingLoop).toBeUndefined();
       const points = chooseMixPoints({ ...loopInput, incoming });
       expect(points.outgoingLoop).toEqual({ startBar: 168, bars: 8 });
-      expect(points.overlapBars).toBe(32);
+      expect(points.overlapBars).toBe(32 + 6);
     });
   });
 });

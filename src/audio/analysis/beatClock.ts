@@ -6,6 +6,14 @@ export interface BeatClock {
   beatAt(time: number): number;
 }
 
+/** How long before the file a beat may lie and still count as its first: files are often cut a hair late. */
+const CUT_SHORT_SEC = 0.1;
+
+/** The first beat (a multiple of `every`, counted from beat 0) the file has, whole or cut a hair short. */
+export function firstBeatOf(clock: BeatClock, every = 1): number {
+  return every * Math.ceil(clock.beatAt(-CUT_SHORT_SEC) / every - 1e-9);
+}
+
 export function constantClock(beatTime: number, period: number): BeatClock {
   return {
     timeOf: (beat) => beatTime + beat * period,

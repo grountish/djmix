@@ -1,43 +1,47 @@
 import { describe, expect, it } from 'vitest';
 import { choosePhraseLines, classifyBars } from './structure';
 
-/** Novelty for `bars` bars: a small in-phrase wobble everywhere, `peaks` (bar → strength) on top. */
-function novelty(bars: number, peaks: Record<number, number>): number[] {
-  return Array.from({ length: bars }, (_, bar) => peaks[bar] ?? 0.1 + 0.05 * (bar % 3));
+/** Changes over `bars` bars: a little everywhere, `peaks` (bar → strength, 1 = the track's strongest) on top. */
+function changes(bars: number, peaks: Record<number, number>): number[] {
+  return Array.from({ length: bars }, (_, bar) => peaks[bar] ?? 0.01 * (bar % 3));
 }
 
 describe('choosePhraseLines', () => {
-  it('lays an 8-bar grid through the boundaries', () => {
-    const lines = choosePhraseLines(novelty(64, { 16: 3, 32: 3, 48: 2 }), 64);
+  it('lays an 8-bar grid through the changes', () => {
+    const lines = choosePhraseLines(changes(64, { 16: 1, 32: 1, 48: 0.5 }), 64);
     expect(lines).toEqual([0, 8, 16, 24, 32, 40, 48, 56]);
   });
 
-  it('starts the grid after a pickup when the boundaries sit off bar 0', () => {
-    const lines = choosePhraseLines(novelty(66, { 10: 3, 26: 3, 42: 3 }), 66);
+  it('starts the grid after a lead-in when nearly all changes sit off bar 0', () => {
+    const lines = choosePhraseLines(changes(66, { 10: 1, 26: 1, 42: 1 }), 66);
     expect(lines).toEqual([0, 2, 10, 18, 26, 34, 42, 50, 58]);
   });
 
-  it('moves the grid through a 4-bar break when the boundaries after it are strong', () => {
+  it('starts the grid after a 4-bar lead-in', () => {
+    const lines = choosePhraseLines(changes(64, { 4: 1, 12: 1, 44: 0.6, 52: 0.2 }), 64);
+    expect(lines).toEqual([0, 4, 12, 20, 28, 36, 44, 52, 60]);
+  });
+
+  it('counts from bar 0 when only one strong change sits elsewhere', () => {
+    // A voice comes in on bar 21; the sections change on the grid from bar 0.
+    const lines = choosePhraseLines(changes(64, { 16: 0.5, 21: 1, 32: 0.4, 48: 0.3 }), 64);
+    expect(lines.every((bar) => bar % 8 === 0)).toBe(true);
+  });
+
+  it('counts from bar 0 when nothing changes at all', () => {
+    expect(choosePhraseLines(new Array(20).fill(0), 20)).toEqual([0, 8, 16]);
+    expect(choosePhraseLines(new Array(5).fill(0), 5)).toEqual([0]);
+  });
+
+  it('moves the grid through a 4-bar break when the changes after it are strong', () => {
     // Sections at 8, 16, 24, then a 4-bar break: 28, 36, 44, 52 on the moved grid.
-    const lines = choosePhraseLines(novelty(72, { 8: 3, 16: 3, 24: 3, 28: 3, 36: 3, 44: 3, 52: 3 }), 72);
+    const lines = choosePhraseLines(changes(72, { 8: 1, 16: 1, 24: 1, 28: 0.8, 36: 0.8, 44: 0.8, 52: 0.8 }), 72);
     expect(lines).toEqual([0, 8, 16, 24, 28, 36, 44, 52, 60, 68]);
   });
 
   it('keeps the grid through a weak off-grid change', () => {
-    const lines = choosePhraseLines(novelty(64, { 8: 3, 16: 3, 24: 3, 30: 0.8, 40: 3 }), 64);
+    const lines = choosePhraseLines(changes(64, { 8: 1, 16: 1, 24: 1, 30: 0.3, 40: 1 }), 64);
     expect(lines.every((bar) => bar % 8 === 0)).toBe(true);
-  });
-
-  it("doesn't align the grid to where the file ends", () => {
-    // Weak boundaries on the bar-2 grid; the fade at the end (bar 64) is the biggest change.
-    const lines = choosePhraseLines(novelty(70, { 10: 1.5, 26: 1.5, 42: 1.5, 64: 20 }), 70);
-    expect(lines[1]).toBe(2);
-  });
-
-  it('ignores the changes of a fade-in from silence', () => {
-    const audible = Array.from({ length: 66 }, (_, bar) => bar >= 4);
-    const lines = choosePhraseLines(novelty(66, { 1: 15, 3: 15, 10: 3, 26: 3, 42: 3 }), 66, audible);
-    expect(lines[1]).toBe(2);
   });
 });
 
@@ -52,11 +56,11 @@ describe('classifyBars', () => {
   const features = (groove: Float64Array[], kickRatio: number, loud: (bar: number) => boolean = () => true) => ({
     energies: { lowDb: [], midDb: [], highDb: [], bassDb: groove.map(() => -20) },
     totalDb: groove.map((_, bar) => (loud(bar) ? -10 : -20)),
-    fluxDb: [],
     kick: groove.map(() => 1),
     kickRatio: groove.map(() => kickRatio),
+    lowHits: [],
+    midHits: [],
     groove,
-    chroma: [],
   });
 
   it("hears a broken beat by the track's own drum pattern, two bars long if need be", () => {

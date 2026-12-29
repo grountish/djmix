@@ -1,4 +1,4 @@
-import { anchoredClock, type BeatClock, constantClock } from './beatClock';
+import { anchoredClock, type BeatClock, constantClock, firstBeatOf } from './beatClock';
 import { fromCamelot, toCamelot } from './key';
 import type {
   AnalysisOverrides,
@@ -42,7 +42,7 @@ const PHRASE_BARS = 8;
  *   4 beats of the corrected tempo, so bars and phrases count twice as many (×2) or half as many
  *   (÷2) bars while phrases keep their place in time.
  * - The downbeat shift and grid offset move beat 0 (anchor times move with the offset). Beat 0
- *   is then re-chosen as the first downbeat at or after 0 s, and bars and phrases are re-indexed
+ *   is then re-chosen as the file's first downbeat (see `firstBeatOf`), and bars and phrases are re-indexed
  *   from it.
  * - Per-bar energies are re-binned onto the new bars (power average of the analysed bars each
  *   covers; bars outside the analysed span copy the nearest one). Bars are kept while they end
@@ -75,7 +75,7 @@ export function applyOverrides<T extends AudioAnalysis>(
     time: a.time + offset,
   }));
   const draft = gridClock(source.timeOf(shift) + offset, moved, period);
-  const origin = BEATS_PER_BAR * Math.ceil(draft.beatAt(0) / BEATS_PER_BAR - 1e-9);
+  const origin = firstBeatOf(draft, BEATS_PER_BAR);
   const firstBeatTime = draft.timeOf(origin);
   const anchors = moved?.map((a) => ({ beat: a.beat - origin, time: a.time }));
   const clock = gridClock(firstBeatTime, anchors, period);

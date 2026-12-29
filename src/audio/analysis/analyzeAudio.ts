@@ -1,8 +1,8 @@
-import { anchoredClock, constantClock } from './beatClock';
+import { anchoredClock, constantClock, firstBeatOf } from './beatClock';
 import { fitBeatGrid } from './beatGrid';
 import { detectKey, toCamelot } from './key';
 import { findDownbeatPhase } from './downbeat';
-import { downsampleForAnalysis, toMono } from './dsp';
+import { downsampleForAnalysis, firstSoundTime, toMono } from './dsp';
 import { measureLoudness } from './loudness';
 import { computeSpectralFeatures } from './spectrum';
 import { analyzeStructure } from './structure';
@@ -27,9 +27,9 @@ export function analyzeAudio(channels: Float32Array[], sampleRate: number, hints
       ? anchoredClock(grid.anchors, grid.period)
       : constantClock(grid.beatTime, grid.period);
 
-  // First beat at or after 0 s whose index matches the downbeat phase.
-  const downbeat = findDownbeatPhase(spectral, clock, duration);
-  const firstBeat = Math.ceil(clock.beatAt(0) - 1e-9);
+  // The file's first beat whose index matches the downbeat phase; it may lie a hair before 0 s.
+  const downbeat = findDownbeatPhase(spectral, clock, duration, firstSoundTime(mono, sampleRate));
+  const firstBeat = firstBeatOf(clock);
   const downbeatBeat = firstBeat + ((((downbeat.phase - firstBeat) % 4) + 4) % 4);
   const structure = analyzeStructure(spectral, clock, downbeatBeat, duration);
   const key = detectKey(mono, sampleRate);

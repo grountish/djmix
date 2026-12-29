@@ -264,6 +264,57 @@ describe('transition runner', () => {
     expect(Math.abs(kicks.offsetMs)).toBeLessThan(0.5);
   }, 180000);
 
+  it('keeps a file cut just after its first beat in step, from its start and at each loop back to it', async () => {
+    const outgoing = track(124, [{ bars: 8, ...FULL }, { bars: 24, kick: true, hats: true, bass: true, chords: true }]);
+    const whole = synthesizeTrack({ bpm: 126, firstDownbeat: 0.25, sections: [{ bars: 8, kick: true, hats: true }, { bars: 16, ...FULL }] });
+    const channels = whole.channels.map((c) => c.slice(Math.round(0.29 * SAMPLE_RATE)).map((v) => v * 0.5));
+    const analysis = { ...analyzeAudio(channels, SAMPLE_RATE), key: A_MINOR };
+    expect(analysis.firstBeatTime).toBeCloseTo(-0.04, 2);
+
+    const seconds = 60;
+    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 2, length: seconds * SAMPLE_RATE, sampleRate: SAMPLE_RATE });
+    const mix = createOfflineMix(ctx, ctx.createGain(), createStretchNode);
+    const taps = ctx.createChannelMerger(2);
+    mix.graph.decks.B.input.connect(taps, 0, 0);
+    mix.graph.decks.A.input.connect(taps, 0, 1);
+    taps.connect(ctx.destination);
+    const toBuffer = (samples: Float32Array[]) => {
+      const buffer = ctx.createBuffer(2, samples[0].length, SAMPLE_RATE);
+      samples.forEach((c, i) => buffer.getChannelData(i).set(c));
+      return buffer;
+    };
+    await mix.decks.A.load(toBuffer(outgoing.channels));
+    await mix.decks.B.load(toBuffer(channels));
+    mix.decks.A.setKeyLock(true);
+    mix.decks.A.seek(22);
+    mix.decks.A.play(0);
+    const planned = planTransition({
+      outgoing: { analysis: outgoing.analysis, trackTime: 22, rate: 1, semitones: 0 },
+      incoming: { analysis },
+    });
+    // From its first bar, whose first four are played three times.
+    const plan: TransitionPlan = { ...planned, incomingStartBar: 0, incomingLoop: { startBar: 0, bars: 4, repeats: 2 } };
+    expect(plan.overlapBars).toBeGreaterThanOrEqual(16);
+    const runner = new TransitionRunner(
+      ctx,
+      mix.graph,
+      { id: 'A', player: mix.decks.A, clock: trackClock(outgoing.analysis) },
+      { id: 'B', player: mix.decks.B, clock: trackClock(analysis) },
+      plan,
+    );
+    runner.start();
+    const out = await renderWithRunner(ctx, runner, [mix.decks.A, mix.decks.B]);
+    const bar = (n: number) => runner.outgoingBeatTime((plan.outgoingStartBar + n) * 4)!;
+    for (const from of [0, 4, 8, 12]) {
+      const [incoming, playing] = [0, 1].map((channel) =>
+        out.getChannelData(channel).slice(Math.round((bar(from) + 0.3) * SAMPLE_RATE), Math.round((bar(from + 4) - 0.2) * SAMPLE_RATE)),
+      );
+      const kicks = kickPhaseOffset(incoming, playing, SAMPLE_RATE, 60 / plan.tempo.meetBpm);
+      expect(kicks.correlation).toBeGreaterThan(0.8);
+      expect(Math.abs(kicks.offsetMs)).toBeLessThan(1);
+    }
+  }, 180000);
+
   it('holds the incoming intro on a loop while it fades in (loop style), then plays on into its drop', async () => {
     const outgoing = track(124, [
       { bars: 8, kick: true, hats: true },

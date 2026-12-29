@@ -1,12 +1,15 @@
 import type { BeatClock } from './beatClock';
+import { audibleAt, changeColumns, changeGains } from './change';
 import { percentile, powerToDb } from './dsp';
 import { frameAt, frameTime, type SpectralFeatures } from './spectrum';
 import type { BarEnergies, Phrase, PhraseLabel } from './types';
 
 const BEATS_PER_BAR = 4;
 const PHRASE_BARS = 8;
-/** Novelty compared over these context lengths (bars) on each side of a bar line. */
-const NOVELTY_SCALES = [4, 8];
+/** The music before and after a bar line is compared over these many bars on each side. */
+const CHANGE_SCALES = [4, 8];
+/** Bars of music on each side a change needs to count. */
+const CHANGE_CONTEXT_BARS = 4;
 /** Beat-phase range treated as "between kicks" when measuring the bassline. */
 const BASS_PHASE: [number, number] = [0.35, 0.95];
 /** A bar has a bassline when its between-kick low end is within this of the track's loudest. */
@@ -28,30 +31,36 @@ const GROOVE_LEVEL = 0.6;
 /** A bar is "loud" within this of the track's loud bars. */
 const LOUD_DB = 6;
 /**
- * A bar this far below the track's loud bars is near-silence or the bottom of a fade: a change
- * whose context reaches into such bars is the fade, not a section boundary.
+ * Where the first phrase line goes: tracks begin on a phrase, so another start needs the music's
+ * word. The bonuses are shares of all the change in the track: the quarter of the phrase the
+ * file starts on is given up only when another one holds half of all change more, and of the
+ * two lines four bars apart the earlier one is taken unless the later has clearly more.
  */
-const AUDIBLE_DB = 20;
+const FILE_START_BONUS = 0.5;
+const EARLIER_LINE_BONUS = 0.3;
 /**
- * Cost of a phrase that isn't 8 bars long, against the gain of the boundaries it lets the grid
- * reach (each boundary's change squared, relative to the track's strongest few). A 4-bar
- * break inserted in a run of 8-bar phrases is the common case; other lengths cost more.
+ * Cost of a phrase that isn't 8 bars long, against the gain of the changes it lets the grid
+ * reach (1 = as strong as the track's strongest few). A 4-bar break inserted in a run of 8-bar
+ * phrases is the common case; two bars more or less are rare, an odd number hardly ever happens.
  */
-const IRREGULAR_PHRASE_COST = 1.5;
+const HALF_PHRASE_COST = 1.5;
+const EVEN_PHRASE_COST = 2.8;
+const ODD_PHRASE_COST = 4;
 /** The longest irregular phrase considered; past it the grid has simply moved on. */
 const MAX_IRREGULAR_BARS = 15;
 
 interface BarFeatures {
   energies: BarEnergies;
   totalDb: number[];
-  fluxDb: number[];
   /** Mean kick flux on the beats. */
   kick: number[];
   /** Beat kick flux relative to the bar's average kick flux. */
   kickRatio: number[];
+  /** Strength of the low and mid hits (kick; clap, snare): the root of each beat's strongest, averaged. */
+  lowHits: number[];
+  midHits: number[];
   /** Strongest low-band onset around each sixteenth of the bar. */
   groove: Float64Array[];
-  chroma: Float64Array[];
 }
 
 interface BlockState {
@@ -76,9 +85,7 @@ export function analyzeStructure(
   const features = measureBars(spectral, clock, downbeat, barCount);
   if (barCount < 2) return { bars: features.energies, phrases: [] };
 
-  const loudRef = percentile(features.totalDb, 90);
-  const audible = features.totalDb.map((db) => db >= loudRef - AUDIBLE_DB);
-  const starts = choosePhraseLines(computeNovelty(features, barCount), barCount, audible);
+  const starts = choosePhraseLines(barLineGains(features), barCount);
 
   const flags = classifyBars(features);
   const blocks = starts.map((start, i) => {
@@ -101,11 +108,11 @@ export function measureBars(
   barCount: number,
 ): BarFeatures {
   const energies: BarEnergies = { lowDb: [], midDb: [], highDb: [], bassDb: [] };
-  const features: BarFeatures = { energies, totalDb: [], fluxDb: [], kick: [], kickRatio: [], groove: [], chroma: [] };
+  const features: BarFeatures = { energies, totalDb: [], kick: [], kickRatio: [], lowHits: [], midHits: [], groove: [] };
 
   for (let b = 0; b < barCount; b++) {
     const firstBeat = downbeat + b * BEATS_PER_BAR;
-    const firstFrame = frameAt(spectral, clock.timeOf(firstBeat));
+    const firstFrame = Math.max(0, frameAt(spectral, clock.timeOf(firstBeat)));
     const lastFrame = Math.min(spectral.frames, frameAt(spectral, clock.timeOf(firstBeat + BEATS_PER_BAR)));
     const frames = Math.max(1, lastFrame - firstFrame);
     let low = 0;
@@ -113,17 +120,13 @@ export function measureBars(
     let high = 0;
     let bass = 0;
     let bassFrames = 0;
-    let flux = 0;
     let kickFlux = 0;
-    const vector = new Float64Array(12);
 
     for (let f = firstFrame; f < lastFrame; f++) {
       low += spectral.lowPower[f];
       mid += spectral.midPower[f];
       high += spectral.highPower[f];
-      flux += spectral.flux[f];
       kickFlux += spectral.fluxLow[f];
-      for (let pc = 0; pc < 12; pc++) vector[pc] += spectral.chroma[f * 12 + pc];
       const beatPosition = clock.beatAt(frameTime(spectral, f));
       const beatPhase = beatPosition - Math.floor(beatPosition);
       if (beatPhase >= BASS_PHASE[0] && beatPhase < BASS_PHASE[1]) {
@@ -133,8 +136,19 @@ export function measureBars(
     }
 
     let kickSum = 0;
+    let lowHits = 0;
+    let midHits = 0;
     for (let beat = 0; beat < BEATS_PER_BAR; beat++) {
       const f = frameAt(spectral, clock.timeOf(firstBeat + beat));
+      const next = Math.max(f + 1, frameAt(spectral, clock.timeOf(firstBeat + beat + 1)));
+      let lowHit = 0;
+      let midHit = 0;
+      for (let g = Math.max(0, f); g < next && g < spectral.frames; g++) {
+        lowHit = Math.max(lowHit, spectral.fluxLow[g]);
+        midHit = Math.max(midHit, spectral.fluxMid[g]);
+      }
+      lowHits += Math.sqrt(lowHit);
+      midHits += Math.sqrt(midHit);
       let peak = 0;
       for (let g = Math.max(0, f - 1); g <= f + 1 && g < spectral.frames; g++) {
         peak = Math.max(peak, spectral.fluxLow[g]);
@@ -155,11 +169,11 @@ export function measureBars(
     energies.highDb.push(round1(powerToDb(high / frames)));
     energies.bassDb.push(round1(powerToDb(bass / Math.max(1, bassFrames))));
     features.totalDb.push(powerToDb((low + mid + high) / frames));
-    features.fluxDb.push(Math.log1p(flux / frames));
     features.kick.push(kickSum / BEATS_PER_BAR);
     features.kickRatio.push(kickSum / BEATS_PER_BAR / (kickFlux / frames + 1e-9));
+    features.lowHits.push(lowHits / BEATS_PER_BAR);
+    features.midHits.push(midHits / BEATS_PER_BAR);
     features.groove.push(groove);
-    features.chroma.push(vector);
   }
   return features;
 }
@@ -201,105 +215,83 @@ function brokenBeatBars(groove: Float64Array[], loud: boolean[]): boolean[] {
   );
 }
 
-/** Change between the bars before and after each bar line, over several context lengths. */
-export function computeNovelty(features: BarFeatures, barCount: number): number[] {
-  const columns = [
-    features.energies.lowDb,
-    features.energies.midDb,
-    features.energies.highDb,
-    features.energies.bassDb,
-    features.fluxDb,
-  ].map(standardize);
-
-  const novelty = new Array<number>(barCount).fill(0);
-  for (let bar = 1; bar < barCount; bar++) {
-    for (const scale of NOVELTY_SCALES) {
-      const before = Math.max(0, bar - scale);
-      const after = Math.min(barCount, bar + scale);
-      let distance = 0;
-      for (const column of columns) {
-        distance += (average(column, bar, after) - average(column, before, bar)) ** 2;
-      }
-      const harmonic =
-        1 - cosine(sumChroma(features.chroma, before, bar), sumChroma(features.chroma, bar, after));
-      novelty[bar] += Math.sqrt(distance) + 2 * harmonic;
-    }
-  }
-  return novelty;
+/**
+ * How much the arrangement changes at each bar line (see `changeGains`): the level of each band,
+ * the bassline, the strength of the drums. Left out: lines next to near-silence (a fade-in reads
+ * as the biggest change of the track), and the last bars (a fade or an edit stops wherever it
+ * stops, which says nothing about the phrases).
+ */
+function barLineGains(features: BarFeatures): number[] {
+  const { lowDb, midDb, highDb, bassDb } = features.energies;
+  const audible = audibleAt(features.totalDb);
+  const usable = audible.length - Math.max(...CHANGE_SCALES) + 1;
+  return changeGains(changeColumns([lowDb, midDb, highDb, bassDb], [features.lowHits, features.midHits]), {
+    scales: CHANGE_SCALES,
+    context: CHANGE_CONTEXT_BARS,
+    atOnce: (column, bar, before) => column[bar] - before,
+    reach: 1,
+    counts: (bar) => bar < usable && audible.slice(Math.max(0, bar - CHANGE_CONTEXT_BARS), bar + CHANGE_CONTEXT_BARS).every(Boolean),
+  });
 }
 
 /**
  * Phrase lines (bar 0 first): an 8-bar grid that follows the changes, and moves where the
- * music does. Only bars where the change peaks count (a boundary smears over its neighbours,
- * which must not count twice), squared, so a few real boundaries outweigh many small in-phrase
- * ones (a chord change every bar, say). A phrase of another length (a 4-bar break, a 2-bar
- * fill) is allowed where the boundaries after it make up for its cost; the stretch before the
- * first line (a pickup) is free, and so is the one after the last.
+ * music does. `gains` is how much changes at each bar line (see `barLineGains`).
  *
- * Left out: bars whose look-ahead runs past the end (the ending itself too: a fade or an edit
- * stops wherever it stops, and on tracks with weak inside boundaries a vote for it decided the
- * grid against both the intro's and the outro's sections), and changes whose context reaches
- * into near-silence (a fade-in reads as the biggest change of the track).
+ * First the start of the grid, from all of the track's changes together: a stretch of another
+ * length before the first line is a lead-in most tracks don't have, so it takes most of the
+ * changes to put one there (a single change that sits elsewhere is a fill or a voice coming in).
+ * Then the lines after it, where a phrase of another length (a 4-bar break, a 2-bar fill) is
+ * allowed if the changes it lets the later lines meet make up for its cost.
  */
-export function choosePhraseLines(novelty: number[], barCount: number, audible?: boolean[]): number[] {
-  const usable = Math.min(novelty.length, barCount - Math.max(...NOVELTY_SCALES) + 1);
-  const context = Math.min(...NOVELTY_SCALES);
-  const heard = (bar: number) => {
-    if (!audible) return true;
-    for (let b = Math.max(0, bar - context); b < Math.min(barCount, bar + context); b++) if (!audible[b]) return false;
-    return true;
+export function choosePhraseLines(gains: number[], barCount: number): number[] {
+  const first = firstPhraseLine(gains);
+  if (first >= barCount) return [0];
+  const cost = (bars: number) => {
+    if (bars === PHRASE_BARS) return 0;
+    if (bars === PHRASE_BARS / 2 || bars === (3 * PHRASE_BARS) / 2) return HALF_PHRASE_COST;
+    return bars % 2 === 0 ? EVEN_PHRASE_COST : ODD_PHRASE_COST;
   };
-  const isPeak = (bar: number) =>
-    novelty[bar] > 0 && novelty[bar] >= (novelty[bar - 1] ?? -1) && novelty[bar] >= (novelty[bar + 1] ?? -1) && heard(bar);
-  const peaks: number[] = [];
-  for (let bar = 1; bar < usable; bar++) if (isPeak(bar)) peaks.push(bar);
-  const regular = () => {
-    const lines = [0];
-    for (let bar = PHRASE_BARS; bar < barCount; bar += PHRASE_BARS) lines.push(bar);
-    return lines;
-  };
-  if (peaks.length === 0) return regular();
-
-  // Gains relative to the strongest few boundaries, so the cost means the same on every track.
-  const strongest = peaks.map((bar) => novelty[bar] ** 2).sort((a, b) => b - a).slice(0, 4);
-  const scale = strongest.reduce((sum, v) => sum + v, 0) / strongest.length || 1;
-  const gain = new Array<number>(barCount).fill(0);
-  for (const bar of peaks) gain[bar] = novelty[bar] ** 2 / scale;
-  const cost = (bars: number) =>
-    bars === PHRASE_BARS
-      ? 0
-      : bars === PHRASE_BARS / 2 || bars === (3 * PHRASE_BARS) / 2
-        ? IRREGULAR_PHRASE_COST
-        : bars % 2 === 0
-          ? 1.25 * IRREGULAR_PHRASE_COST
-          : 1.5 * IRREGULAR_PHRASE_COST;
 
   // best[b]: the highest score of a grid with a line on bar b; from[b]: the line before it.
   const best = new Array<number>(barCount).fill(-Infinity);
   const from = new Array<number>(barCount).fill(0);
-  for (let bar = 1; bar < barCount; bar++) {
-    let score = bar <= PHRASE_BARS ? 0 : -Infinity;
-    let previous = 0;
-    for (let bars = 1; bars <= MAX_IRREGULAR_BARS && bars < bar; bars++) {
-      const candidate = best[bar - bars] - cost(bars);
-      if (candidate > score) {
-        score = candidate;
-        previous = bar - bars;
+  best[first] = 0;
+  for (let bar = first + 1; bar < barCount; bar++) {
+    for (let bars = 1; bars <= MAX_IRREGULAR_BARS && bar - bars >= first; bars++) {
+      const score = best[bar - bars] - cost(bars) + gains[bar];
+      if (score > best[bar]) {
+        best[bar] = score;
+        from[bar] = bar - bars;
       }
     }
-    best[bar] = score + gain[bar];
-    from[bar] = previous;
   }
-  let last = 0;
-  for (let bar = Math.max(1, barCount - MAX_IRREGULAR_BARS); bar < barCount; bar++) {
-    if (last === 0 || best[bar] > best[last]) last = bar;
-  }
+  let last = Math.max(first, barCount - MAX_IRREGULAR_BARS);
+  for (let bar = last + 1; bar < barCount; bar++) if (best[bar] > best[last]) last = bar;
   const lines: number[] = [];
   for (let bar = last; bar > 0; bar = from[bar]) lines.push(bar);
   lines.reverse();
-  // Past the last boundary that counted, the grid runs on regularly to the end.
-  for (let bar = (lines[lines.length - 1] ?? 0) + PHRASE_BARS; bar < barCount; bar += PHRASE_BARS) lines.push(bar);
+  // Past the last change that counted, the grid runs on regularly to the end.
+  for (let bar = last + PHRASE_BARS; bar < barCount; bar += PHRASE_BARS) lines.push(bar);
   return [0, ...lines];
+}
+
+/** The first line after bar 0 (1 to 8): 8 when the phrases run from bar 0. */
+function firstPhraseLine(gains: number[]): number {
+  const total = gains.reduce((sum, gain) => sum + gain, 0) || 1;
+  // Share of the change on every `every`th bar, from bar `offset` on.
+  const share = (offset: number, every: number) =>
+    gains.reduce((sum, gain, bar) => ((bar - offset) % every === 0 ? sum + gain : sum), 0) / total;
+
+  let quarter = 0;
+  let most = share(0, PHRASE_BARS / 2) + FILE_START_BONUS;
+  for (let offset = 1; offset < PHRASE_BARS / 2; offset++) {
+    const held = share(offset, PHRASE_BARS / 2);
+    if (held > most) [quarter, most] = [offset, held];
+  }
+  const later = quarter + PHRASE_BARS / 2;
+  const offset = share(later, PHRASE_BARS) > share(quarter, PHRASE_BARS) + EARLIER_LINE_BONUS ? later : quarter;
+  return offset || PHRASE_BARS;
 }
 
 function labelBlocks(
@@ -356,12 +348,6 @@ function labelBlocks(
   });
 }
 
-function standardize(values: number[]): number[] {
-  const m = average(values, 0, values.length);
-  const sd = Math.sqrt(values.reduce((s, v) => s + (v - m) ** 2, 0) / Math.max(1, values.length)) || 1;
-  return values.map((v) => (v - m) / sd);
-}
-
 function average(values: number[], from: number, to: number): number {
   let sum = 0;
   for (let i = from; i < to; i++) sum += values[i];
@@ -375,12 +361,6 @@ function correlation(a: Float64Array, b: Float64Array): number {
     return v.map((x) => x - mean);
   };
   return cosine(centred(a), centred(b));
-}
-
-function sumChroma(vectors: Float64Array[], from: number, to: number): Float64Array {
-  const sum = new Float64Array(12);
-  for (let i = from; i < to; i++) for (let pc = 0; pc < 12; pc++) sum[pc] += vectors[i][pc];
-  return sum;
 }
 
 function cosine(a: Float64Array, b: Float64Array): number {
