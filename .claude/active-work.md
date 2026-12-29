@@ -15,10 +15,12 @@ own Vite on :5174 with HMR off, so edits don't reload the page under a running t
 One colour (`MIX_RGB` in Waveform.tsx) for the overlap on both decks; the music strip and the label at the bottom left
 are untouched. Every file is free.
 
-## Session e197f950 — effects: no flanger/phaser, echo and reverb without lows, new pads — IN PROGRESS (2026-12-29)
+## Session e197f950 — effects: no flanger/phaser, echo and reverb without lows, knobs — DONE `f2f6395`, `06c5673` (2026-12-29)
 
-Sound part done in `f2f6395` (`fx.ts`, `fxNodes.ts`, `fxEngine.ts` are free). The new look of the pads waits for the
-user's choice; still mine: `FxStrip.tsx`, `fxText.ts`, the `.fx-` rules in `index.css`, `e2e/fx.spec.ts`.
+Each effect is a knob (ring = amount, middle = length) and a switch in `FxStrip.tsx`; the arc maths it shares with
+`Knob.tsx` is in `knobShape.ts`. Every file is free. For whoever is on the uncommitted "prepared Auto" work: the new
+"within 6 BPM" rule (`withinMixTempo`) makes `e2e/playlists.spec.ts` › "Auto keeps to its playlist" fail, because its
+track "far" is 134 BPM after one of 128. The test passes without that rule.
 
 ## Session e197f950 — deck title shows the track in the list — DONE `d2917ab` (2026-12-29)
 
