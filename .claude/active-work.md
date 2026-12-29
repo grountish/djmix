@@ -10,6 +10,16 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — the bass as its own part, so Auto swaps only the bassline — IN PROGRESS (2026-12-29)
+
+Demucs splits each track once in the background (`electron/stems.cjs` + a Python environment in userData/stems). A deck
+plays the bass as its own part through the stretcher, and a blend between two split tracks swaps the basslines while the
+kick runs on. Mine: `engine/deckPlayer.ts`, `engine/mixGraph.ts`, new `mix/bassSwap.ts`, `audio/stems.ts`,
+`store/useStems.ts`, `electron/stems.cjs`. A few lines only, merged around the uncommitted "prepared Auto" work without
+changing its lines: `engine/stretch.ts`, `mix/templates.ts` (a new lane name), `mix/runner.ts`, `automixController.ts`
+(one call after the plan is made), `App.tsx`, `main.js`, `preload.js`. `planner.ts`, `balance.ts`, `metrics.ts` and
+`mixPoints.ts` stay yours: the swap changes a finished plan, not the planning.
+
 ## Session 4ff3fd94 — the phone lists the best next tracks first — DONE `a9e0056` (2026-12-29)
 
 `phoneLive` (phoneQueue.ts) ranks what isn't queued, played or on a deck for after the last track Auto gets to
