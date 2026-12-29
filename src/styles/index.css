@@ -1979,7 +1979,7 @@ select {
 
 .fx-row {
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr)) minmax(0, 0.9fr);
+  grid-template-columns: repeat(4, minmax(0, 1fr)) minmax(0, 0.9fr);
   gap: 4px;
 }
 

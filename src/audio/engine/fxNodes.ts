@@ -89,9 +89,34 @@ function filter(ctx: BaseAudioContext, type: 'lowpass' | 'highpass', hz: number,
   return node;
 }
 
-/** A steep high-pass (24 dB per octave): what goes into the echo and the room has no bass left. */
-function noBass(ctx: BaseAudioContext, hz: number): [BiquadFilterNode, BiquadFilterNode] {
-  return [filter(ctx, 'highpass', hz, 20 * Math.log10(0.5412)), filter(ctx, 'highpass', hz, 20 * Math.log10(1.3066))];
+/** Echoes and room start above this: over the body of a kick and the harmonics of a bassline too. */
+const LOW_CUT_HZ = 350;
+/** Section Qs of an 8th-order Butterworth, 48 dB per octave: an octave down nothing is left. */
+const LOW_CUT_Q = [0.5098, 0.6013, 0.9, 2.5629];
+
+/** What goes into the echo and the room comes through this: no lows, so two tracks' basses never pile up. */
+function noLows(ctx: BaseAudioContext): BiquadFilterNode[] {
+  return LOW_CUT_Q.map((q) => filter(ctx, 'highpass', LOW_CUT_HZ, 20 * Math.log10(q)));
+}
+
+/** Up to here the track stays under a full echo or room (12 dB per octave: in phase enough to blend). */
+const KEPT_LOWS_HZ = 180;
+
+/**
+ * The track itself past an echo or a room: `dry` is all of it, `lows` the lows alone. The two
+ * gains add up to one (`dry` d, `lows` 1 − d), so whatever makes way, the lows stay whole.
+ */
+export interface DryPath {
+  dry: GainNode;
+  lows: GainNode;
+}
+
+function createDryPath(ctx: BaseAudioContext, input: AudioNode, output: AudioNode): DryPath {
+  const dry = gain(ctx, 1);
+  const lows = gain(ctx, 0);
+  chain(input, dry, output);
+  chain(input, filter(ctx, 'lowpass', KEPT_LOWS_HZ), lows);
+  return { dry, lows };
 }
 
 function chain(...nodes: AudioNode[]): void {
@@ -195,117 +220,8 @@ export function createGateStage(ctx: BaseAudioContext): GateStage {
   return { input: vca, output: vca, depth, lfo };
 }
 
-// --- Flanger and phaser -----------------------------------------------------
-
-/** The sweeps work above this; the bass passes straight through, in mono and in phase. */
-const SWEEP_CROSSOVER_HZ = 110;
-
-/**
- * A stage that treats only the signal above the bass: `keep` is how much of the untreated
- * upper part stays in, `wet` how much of the treated one is added.
- */
-interface SweepStage extends RestingStage {
-  input: GainNode;
-  keep: { dry: GainNode; bass: GainNode };
-  /** Feeds the treatment; 0 while off. */
-  send: GainNode;
-  wet: GainNode;
-  lfo: Lfo;
-}
-
-function createSweepStage(ctx: BaseAudioContext, cycle: AudioBuffer): SweepStage & { left: GainNode; right: GainNode; merge: ChannelMergerNode; lfoSplit: ChannelSplitterNode } {
-  const input = gain(ctx, 1);
-  const output = gain(ctx, 1);
-  // Dry at `keep`, with what that takes from the bass put back.
-  const dry = gain(ctx, 1);
-  const bass = gain(ctx, 0);
-  const low = filter(ctx, 'lowpass', SWEEP_CROSSOVER_HZ);
-  chain(input, dry, output);
-  chain(input, low, bass);
-  // The upper part: the input less its bass, always as two channels (each has its own sweep).
-  const send = gain(ctx, 0);
-  send.channelCount = 2;
-  send.channelCountMode = 'explicit';
-  const invert = gain(ctx, -1);
-  input.connect(send);
-  chain(low, invert, send);
-  const split = ctx.createChannelSplitter(2);
-  chain(send, filter(ctx, 'highpass', SWEEP_CROSSOVER_HZ), split);
-  const [left, right] = [gain(ctx, 1), gain(ctx, 1)];
-  split.connect(left, 0);
-  split.connect(right, 1);
-  const merge = ctx.createChannelMerger(2);
-  const wet = gain(ctx, 1);
-  chain(merge, wet);
-  const lfo = createLfo(ctx, cycle);
-  const lfoSplit = ctx.createChannelSplitter(2);
-  lfo.out.connect(lfoSplit);
-  return { input, output, adds: [bass, wet], awake: false, keep: { dry, bass }, send, wet, lfo, left, right, merge, lfoSplit };
-}
-
-export interface FlangerStage extends SweepStage {
-  /** Levels of the copies at one, two and three times the swept delay: the later ones sharpen it. */
-  copies: [GainNode, GainNode, GainNode][];
-}
-
-/** The swept delay, from a bright, open comb to a deep one. */
-const FLANGER_MIN_SECONDS = 0.0003;
-const FLANGER_MAX_SECONDS = 0.0055;
-
-/**
- * Copies of the signal a few milliseconds late, their delay swept. Echoes of echoes, which make
- * a flanger sing, are copies at multiples of the delay: a feedback loop can't be this short.
- */
-export function createFlangerStage(ctx: BaseAudioContext): FlangerStage {
-  const stage = createSweepStage(ctx, flangerCycle(ctx));
-  const copies = [stage.left, stage.right].map((side, channel) => {
-    return [1, 2, 3].map((multiple) => {
-      const delay = ctx.createDelay(0.03);
-      delay.delayTime.value = 0;
-      const sweep = gain(ctx, multiple);
-      stage.lfoSplit.connect(sweep, channel);
-      sweep.connect(delay.delayTime);
-      const level = gain(ctx, 0);
-      chain(side, delay, level);
-      level.connect(stage.merge, 0, channel);
-      return level;
-    }) as [GainNode, GainNode, GainNode];
-  });
-  return { ...stage, copies };
-}
-
-export type PhaserStage = SweepStage;
-
-const PHASER_STAGES = 6;
-const PHASER_CENTRE_HZ = 850;
-/** Sweep either side of the centre, in cents (1200 = an octave): even to the ear. */
-const PHASER_SWEEP_CENTS = 2000;
-
-/** Three notches swept through the mids, a quarter cycle apart left and right. */
-export function createPhaserStage(ctx: BaseAudioContext): PhaserStage {
-  const stage = createSweepStage(ctx, sineCycle(ctx));
-  [stage.left, stage.right].forEach((side, channel) => {
-    const sweep = gain(ctx, PHASER_SWEEP_CENTS);
-    stage.lfoSplit.connect(sweep, channel);
-    let last: AudioNode = side;
-    for (let i = 0; i < PHASER_STAGES; i++) {
-      const allpass = ctx.createBiquadFilter();
-      allpass.type = 'allpass';
-      allpass.frequency.value = PHASER_CENTRE_HZ;
-      allpass.Q.value = 0.55;
-      sweep.connect(allpass.detune);
-      last.connect(allpass);
-      last = allpass;
-    }
-    last.connect(stage.merge, 0, channel);
-  });
-  return stage;
-}
-
 // --- Echo -------------------------------------------------------------------
 
-/** The echoes start above the kick and the bassline, so two tracks' basses never pile up. */
-const ECHO_LOW_CUT_HZ = 200;
 /** Every pass loses some top, like tape. */
 const ECHO_DAMP_HZ = 5200;
 /** Average level the repeats together stay under (the track itself sits around 0.1–0.2). */
@@ -317,9 +233,8 @@ const ECHO_WIDTH = 0.6;
  * Repeats that alternate left and right. One loop of twice the echo time feeds both sides: the
  * left takes it after one echo time, the right after two.
  */
-export interface EchoStage extends RestingStage {
+export interface EchoStage extends RestingStage, DryPath {
   input: GainNode;
-  dry: GainNode;
   send: GainNode;
   wet: GainNode;
   tapLeft: DelayNode;
@@ -333,12 +248,11 @@ export interface EchoStage extends RestingStage {
 export function createEchoStage(ctx: BaseAudioContext): EchoStage {
   const input = gain(ctx, 1);
   const output = gain(ctx, 1);
-  const dry = gain(ctx, 1);
-  chain(input, dry, output);
+  const { dry, lows } = createDryPath(ctx, input, output);
 
   const send = gain(ctx, 0);
   const line = gain(ctx, 1);
-  chain(input, send, ...noBass(ctx, ECHO_LOW_CUT_HZ), line);
+  chain(input, send, ...noLows(ctx), line);
   const back = ctx.createDelay(2 * MAX_ECHO_SECONDS + 0.1);
   const feedback = gain(ctx, 0);
   // Soft saturation: loud repeats thicken instead of piling up.
@@ -359,19 +273,17 @@ export function createEchoStage(ctx: BaseAudioContext): EchoStage {
   createLeveller(ctx, repeats, ECHO_CEILING).connect(duck);
   const wet = gain(ctx, 0);
   duck.connect(wet);
-  return { input, output, adds: [wet], awake: false, dry, send, wet, tapLeft, tapRight, back, second, feedback };
+  return { input, output, adds: [wet, lows], awake: false, dry, lows, send, wet, tapLeft, tapRight, back, second, feedback };
 }
 
 // --- Reverb -----------------------------------------------------------------
 
-const REVERB_LOW_CUT_HZ = 230;
 /** Average level the room stays under, like the echo's repeats. */
 const ROOM_CEILING = 0.07;
 
 /** A room per tail length, each built the first time it is used; switching lets the old one ring out. */
-export interface ReverbStage extends RestingStage {
+export interface ReverbStage extends RestingStage, DryPath {
   input: GainNode;
-  dry: GainNode;
   wet: GainNode;
   /** The room's own send; 0 unless the effect is on and this is the chosen length. */
   room: (seconds: number) => GainNode;
@@ -381,8 +293,7 @@ export interface ReverbStage extends RestingStage {
 export function createReverbStage(ctx: BaseAudioContext): ReverbStage {
   const input = gain(ctx, 1);
   const output = gain(ctx, 1);
-  const dry = gain(ctx, 1);
-  chain(input, dry, output);
+  const { dry, lows } = createDryPath(ctx, input, output);
   const wet = gain(ctx, 0);
   const duck = createDuck(ctx, dry);
   const tails = gain(ctx, 1);
@@ -395,12 +306,12 @@ export function createReverbStage(ctx: BaseAudioContext): ReverbStage {
       send = gain(ctx, 0);
       const convolver = ctx.createConvolver();
       convolver.buffer = roomImpulse(ctx, seconds);
-      chain(input, send, ...noBass(ctx, REVERB_LOW_CUT_HZ), convolver, tails);
+      chain(input, send, ...noLows(ctx), convolver, tails);
       rooms.set(seconds, send);
     }
     return send;
   };
-  return { input, output, adds: [wet], awake: false, dry, wet, room, rooms };
+  return { input, output, adds: [wet, lows], awake: false, dry, lows, wet, room, rooms };
 }
 
 const impulses = new WeakMap<BaseAudioContext, Map<number, AudioBuffer>>();
@@ -452,11 +363,11 @@ function roomImpulse(ctx: BaseAudioContext, seconds: number): AudioBuffer {
   return buffer;
 }
 
-// --- Cycles locked to the beat ----------------------------------------------
+// --- The gate's cycle, locked to the beat -----------------------------------
 
 /**
  * One cycle of a control signal, looped. A buffer rather than an oscillator: it can take any
- * shape and start at any point of the cycle, so the sweeps and the gate sit on the track's beats.
+ * shape and start at any point of the cycle, so the gate sits on the track's beats.
  */
 export interface Lfo {
   out: GainNode;
@@ -506,32 +417,16 @@ export function stopLfo(lfo: Lfo, at: number): void {
 
 const CYCLE_FRAMES = 4096;
 
-function cycle(ctx: BaseAudioContext, channels: ((phase: number) => number)[]): AudioBuffer {
-  const buffer = ctx.createBuffer(channels.length, CYCLE_FRAMES, ctx.sampleRate);
-  channels.forEach((law, channel) => {
-    const data = buffer.getChannelData(channel);
-    for (let i = 0; i < CYCLE_FRAMES; i++) data[i] = law(i / CYCLE_FRAMES);
-  });
-  return buffer;
-}
-
 /** Share of the gate's cycle its edges take: quick, without a click. */
 const GATE_EDGE = 0.025;
 
 function gateCycle(ctx: BaseAudioContext): AudioBuffer {
   const rise = (x: number) => 0.5 - 0.5 * Math.cos(Math.PI * Math.min(1, Math.max(0, x)));
-  return cycle(ctx, [(phase) => (phase < 0.5 ? rise(phase / GATE_EDGE) : rise((0.5 + GATE_EDGE - phase) / GATE_EDGE))]);
+  const buffer = ctx.createBuffer(1, CYCLE_FRAMES, ctx.sampleRate);
+  const data = buffer.getChannelData(0);
+  for (let i = 0; i < CYCLE_FRAMES; i++) {
+    const phase = i / CYCLE_FRAMES;
+    data[i] = phase < 0.5 ? rise(phase / GATE_EDGE) : rise((0.5 + GATE_EDGE - phase) / GATE_EDGE);
+  }
+  return buffer;
 }
-
-const sineCycle = (ctx: BaseAudioContext) =>
-  cycle(ctx, [0, 0.25].map((shift) => (phase: number) => -Math.cos(2 * Math.PI * (phase + shift))));
-
-/** The flanger's delay over a cycle (right a little ahead of left), even to the ear. */
-const flangerCycle = (ctx: BaseAudioContext) =>
-  cycle(
-    ctx,
-    [0, 0.06].map((shift) => (phase: number) => {
-      const open = 0.5 + 0.5 * Math.cos(2 * Math.PI * (phase + shift));
-      return FLANGER_MAX_SECONDS * Math.pow(FLANGER_MIN_SECONDS / FLANGER_MAX_SECONDS, open);
-    }),
-  );

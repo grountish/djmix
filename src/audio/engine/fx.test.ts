@@ -132,9 +132,9 @@ describe('channel effects', () => {
   it('resting changes nothing that is heard, and an effect works again after it', async () => {
     const music = clicks([0.1, 1.1]);
     const steps: [number, (fx: ChannelFx) => void][] = [
-      [0.5, (fx) => setFx(fx, settings({ echo: { length: 0.5 }, phaser: {} }))],
+      [0.5, (fx) => setFx(fx, settings({ echo: { length: 0.5 }, reverb: {} }))],
       [0.7, (fx) => setFx(fx, defaultFx())],
-      [1, (fx) => setFx(fx, settings({ echo: { length: 0.5 }, phaser: {} }))],
+      [1, (fx) => setFx(fx, settings({ echo: { length: 0.5 }, reverb: {} }))],
     ];
     const plain = either(await render(music, 2, () => {}, steps));
     const rested = either(await render(music, 2, restFx, [steps[0], steps[1], [0.9, restFx], steps[2]]));
@@ -144,12 +144,43 @@ describe('channel effects', () => {
     expect(peak(rested, 1.345, 1.37)).toBeGreaterThan(0.05);
   });
 
+  it("an effect's saved settings from before it was taken out are dropped", () => {
+    expect(Object.keys(sanitizeFx({ ...defaultFx(), flanger: { on: true, amount: 1, length: 16 } }))).toEqual(['echo', 'reverb', 'roll', 'gate']);
+  });
+
   it('settings survive a round trip, anything odd falls back, and nothing comes back switched on', () => {
     const own = settings({ echo: { amount: 0.3, length: 0.75 } });
     expect(sanitizeFx(JSON.parse(JSON.stringify(own))).echo).toEqual({ on: false, amount: 0.3, length: 0.75 });
     expect(sanitizeFx(null)).toEqual(defaultFx());
     expect(sanitizeFx({ echo: { amount: 7, length: 3 }, roll: { amount: 'x' } })).toMatchObject({ echo: { amount: 1, length: 0.5 }, roll: { amount: 0 } });
     for (const { type, lengths } of FX_TYPES) expect(lengths, type).toContain(defaultFx()[type].length);
+  });
+});
+
+/** What an effect at `amount` does to a steady tone: its level while the tone plays, and of the tail just after, in dB of the tone. */
+async function toneThrough(type: 'echo' | 'reverb', hz: number, amount: number): Promise<{ during: number; tail: number }> {
+  // Faded: a tone cut off is a click, and a click is highs.
+  const faded = (t: number) => (t < 2.9 ? 1 : t > 3 ? 0 : 0.5 + 0.5 * Math.cos(((t - 2.9) / 0.1) * Math.PI));
+  const out = await render((t) => tone(hz)(t) * faded(t), 4, (fx) => setFx(fx, settings({ [type]: { amount } })));
+  const db = (from: number, to: number) => 20 * Math.log10((Math.hypot(rms(out[0], from, to), rms(out[1], from, to)) + 1e-9) / 0.25);
+  return { during: db(1.5, 2.9), tail: db(3.05, 3.5) };
+}
+
+describe.each(['echo', 'reverb'] as const)('%s and the lows', (type) => {
+  it('kick and bass stay as they are at any amount, and never get into the tail', async () => {
+    for (const amount of [0.3, 0.8, 1]) {
+      for (const hz of [45, 60, 90]) {
+        const { during, tail } = await toneThrough(type, hz, amount);
+        expect(Math.abs(during), `${hz} Hz at ${amount}`).toBeLessThan(0.6);
+        expect(tail, `${hz} Hz at ${amount}`).toBeLessThan(-60);
+      }
+    }
+    // A kick's body and a bassline's harmonics.
+    expect((await toneThrough(type, 150, 0.8)).tail).toBeLessThan(-40);
+    // What they are for: voices, chords, claps.
+    const mids = (await toneThrough(type, 700, 0.8)).tail;
+    expect(mids).toBeGreaterThan(-20);
+    expect((await toneThrough(type, 200, 0.8)).tail).toBeLessThan(mids - 14);
   });
 });
 
@@ -191,17 +222,9 @@ describe('echo', () => {
     for (const n of [1, 2, 3]) expect(peak(both, 1 + n * 0.25 - 0.005, 1 + n * 0.25 + 0.01), `repeat ${n}`).toBeGreaterThan(0.02);
   });
 
-  it('keeps the bass out of the repeats and at its own level', async () => {
-    const bass: Signal = (t) => (t < 2 ? tone(55)(t) : 0);
-    const [left] = await render(bass, 3, (fx) => setFx(fx, settings({ echo: { length: 0.5, amount: 0.6 } })));
-    const own = 0.25 / Math.SQRT2;
-    expect(Math.abs(20 * Math.log10(rms(left, 1, 2) / own))).toBeLessThan(1);
-    expect(rms(left, 2.05, 2.4)).toBeLessThan(0.06 * own);
-  });
-
-  it('all the way up only the repeats are left; the levels only ever rise and fall one way', async () => {
+  it('all the way up only the repeats are left above the bass; the levels only ever rise and fall one way', async () => {
     const both = either(await render(clicks([0.1]), 1, (fx) => setFx(fx, settings({ echo: { length: 1, amount: 1 } }))));
-    expect(peak(both, 0.1, 0.2)).toBeLessThan(0.01);
+    expect(peak(both, 0.1, 0.2)).toBeLessThan(0.02);
     expect(peak(both, 0.59, 0.62)).toBeGreaterThan(0.05);
     for (let a = 0.05; a <= 1; a += 0.05) {
       expect(echoLevels(a).dry).toBeLessThanOrEqual(echoLevels(a - 0.05).dry);
@@ -241,7 +264,7 @@ describe('reverb', () => {
     expect(rms(short, 0.15, 0.3)).toBeGreaterThan(1e-3);
   });
 
-  it('is wide, and leaves the bass dry', async () => {
+  it('is wide', async () => {
     const [left, right] = await render(clicks([0.1]), 1, (fx) => setFx(fx, settings({ reverb: {} })));
     let [sum, difference] = [0, 0];
     for (let i = index(0.2); i < index(0.8); i++) {
@@ -249,8 +272,6 @@ describe('reverb', () => {
       difference += (left[i] - right[i]) ** 2;
     }
     expect(difference / sum).toBeGreaterThan(0.5);
-    const [bass] = await render((t) => (t < 1.5 ? tone(50)(t) : 0), 2.5, (fx) => setFx(fx, settings({ reverb: { amount: 0.6 } })));
-    expect(rms(bass, 1.6, 2)).toBeLessThan(0.05 * 0.25);
   });
 });
 
@@ -321,33 +342,6 @@ describe('gate', () => {
   it('half the amount closes half way', async () => {
     const [left] = await render(tone(1000), 2, (fx) => setFx(fx, settings({ gate: { length: 1, amount: 0.5 } }), grid()));
     expect(rms(left, 1.27, 1.48) / rms(left, 1.02, 1.2)).toBeCloseTo(0.5, 1);
-  });
-});
-
-describe('flanger and phaser', () => {
-  /** White-ish noise, and how unevenly an effect leaves its level over time in a narrow band. */
-  const noise: Signal = (t) => 0.4 * ((Math.sin(t * RATE * 12.9898) * 43758.5453) % 1);
-  const swing = async (type: 'flanger' | 'phaser', amount: number) => {
-    const [left] = await render((t) => tone(1200)(t), 4, (fx) => setFx(fx, settings({ [type]: { length: 4, amount } }), grid()));
-    const levels = Array.from({ length: 120 }, (_, i) => rms(left, 0.5 + i * 0.025, 0.525 + i * 0.025));
-    return 20 * Math.log10(Math.max(...levels) / Math.min(...levels));
-  };
-
-  it.each(['flanger', 'phaser'] as const)('%s: more is always more, up to notches that go right through', async (type) => {
-    const swings = [await swing(type, 0.3), await swing(type, 0.6), await swing(type, 1)];
-    expect(swings[1]).toBeGreaterThan(1.5 * swings[0]);
-    expect(swings[2]).toBeGreaterThan(1.5 * swings[1]);
-    expect(swings[2]).toBeGreaterThan(18);
-  });
-
-  it.each(['flanger', 'phaser'] as const)('%s leaves the bass and the loudness alone', async (type) => {
-    const change = async (signal: Signal) => {
-      const [dry] = await render(signal, 3, () => {});
-      const [wet] = await render(signal, 3, (fx) => setFx(fx, settings({ [type]: { length: 4, amount: 1 } }), grid()));
-      return Math.abs(20 * Math.log10(rms(wet, 0.5, 2.9) / rms(dry, 0.5, 2.9)));
-    };
-    expect(await change(tone(50))).toBeLessThan(1.5);
-    expect(await change(noise)).toBeLessThan(1.5);
   });
 });
 

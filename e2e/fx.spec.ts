@@ -179,10 +179,10 @@ test('echo out: the deck leaves and stops, by hand; with Auto on the next track 
     }, 20);
   });
   await page.waitForTimeout(6000);
-  await pad(page, 'Deck A Flanger').click();
+  await pad(page, 'Deck A Gate').click();
   await leave.click();
   await expect.poll(async () => (await playing(page)).A, { timeout: 2000 }).toBe(false);
-  await expect.poll(async () => (await deckFx(page, 'A', 'flanger')).on, { timeout: 3000 }).toBe(false);
+  await expect.poll(async () => (await deckFx(page, 'A', 'gate')).on, { timeout: 3000 }).toBe(false);
   await page.waitForTimeout(5000);
   const log = await page.evaluate(() => (window as unknown as { __log: { t: number; db: number; a: boolean }[] }).__log);
   const stopped = log.find((s, i) => i > 0 && !s.a && log[i - 1].a)!.t;

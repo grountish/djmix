@@ -98,7 +98,7 @@ export function endDeckLeave(deckId: DeckId): void {
 const ALIGN_INTERVAL_MS = 100;
 let aligner: ReturnType<typeof setInterval> | null = null;
 
-/** While a gate or a sweep runs, keeps it on the deck's beats through seeks, loops and jumps. */
+/** While a gate runs, keeps it on the deck's beats through seeks, loops and jumps. */
 function keepCyclesAligned(): void {
   const running = () => DECKS.filter((id) => hasRunningCycle(getChannelFx(getMixGraph(), id)));
   if (aligner || running().length === 0) return;

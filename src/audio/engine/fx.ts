@@ -1,20 +1,17 @@
 import { clamp, settleHighpass } from './curves';
 import {
   createEchoStage,
-  createFlangerStage,
   createGateStage,
-  createPhaserStage,
   createReverbStage,
   createRollStage,
+  type DryPath,
   type EchoStage,
   feedbackLagSeconds,
-  type FlangerStage,
   type GateStage,
   lfoPhase,
   MAX_ECHO_SECONDS,
   MAX_ROLL_SECONDS,
   measureFeedbackLag,
-  type PhaserStage,
   rest,
   type ReverbStage,
   type RollStage,
@@ -28,14 +25,14 @@ import {
  * Channel effects, in series, after the channel's faders: a tail rings on whichever way the
  * track is taken out. Any number can run at once. All but the reverb follow the deck's tempo.
  */
-export type FxType = 'echo' | 'reverb' | 'roll' | 'gate' | 'flanger' | 'phaser';
+export type FxType = 'echo' | 'reverb' | 'roll' | 'gate';
 
 export interface FxUnit {
   /** Off, a running tail still decays. */
   on: boolean;
   /** 0–1; what it does is up to the effect (see FX_TYPES), and more is always more of it. */
   amount: number;
-  /** Beats per repeat, slice or sweep; for the reverb the seconds its tail lasts. */
+  /** Beats per repeat, slice or cut; for the reverb the seconds its tail lasts. */
   length: number;
 }
 
@@ -52,12 +49,10 @@ export interface FxInfo {
 }
 
 export const FX_TYPES: FxInfo[] = [
-  { type: 'echo', label: 'Echo', unit: 'beats', lengths: [0.25, 0.5, 0.75, 1, 2], hint: 'Repeats on the beat. All the way up, only the repeats are left' },
-  { type: 'reverb', label: 'Reverb', unit: 'seconds', lengths: [1, 2.5, 6], hint: 'Puts the track in a room. All the way up, it washes away' },
+  { type: 'echo', label: 'Echo', unit: 'beats', lengths: [0.25, 0.5, 0.75, 1, 2], hint: 'Repeats on the beat, without the lows. All the way up, only they and the track’s own bass are left' },
+  { type: 'reverb', label: 'Reverb', unit: 'seconds', lengths: [1, 2.5, 6], hint: 'Puts the track in a room, without the lows. All the way up, it washes away over its own bass' },
   { type: 'roll', label: 'Roll', unit: 'beats', lengths: [0.125, 0.25, 0.5, 1, 2, 4], hint: 'Repeats the last slice while the track runs on. More thins it out' },
   { type: 'gate', label: 'Gate', unit: 'beats', lengths: [0.25, 0.5, 1, 2], hint: 'Chops the track in time. More cuts deeper' },
-  { type: 'flanger', label: 'Flanger', unit: 'beats', lengths: [4, 8, 16, 32], hint: 'A jet sweep, once per length, bass untouched' },
-  { type: 'phaser', label: 'Phaser', unit: 'beats', lengths: [1, 2, 4, 8, 16], hint: 'A softer, liquid sweep, once per length, bass untouched' },
 ];
 
 export function defaultFx(): FxSettings {
@@ -66,8 +61,6 @@ export function defaultFx(): FxSettings {
     reverb: { on: false, amount: 0.5, length: 2.5 },
     roll: { on: false, amount: 0, length: 0.5 },
     gate: { on: false, amount: 1, length: 0.5 },
-    flanger: { on: false, amount: 0.7, length: 16 },
-    phaser: { on: false, amount: 0.7, length: 4 },
   };
 }
 
@@ -93,8 +86,6 @@ export interface ChannelFx {
   ctx: BaseAudioContext;
   roll: RollStage;
   gate: GateStage;
-  flanger: FlangerStage;
-  phaser: PhaserStage;
   echo: EchoStage;
   reverb: ReverbStage;
   settings: FxSettings;
@@ -137,7 +128,7 @@ export function echoLevels(amount: number): { dry: number; wet: number; repeat: 
   return { dry, wet, repeat };
 }
 
-/** The track stays whole up to here, then makes way for its echoes or its room. */
+/** The track stays whole up to here, then makes way (all but its lows) for its echoes or its room. */
 const DRY_UNTIL = 0.6;
 function dryLevel(amount: number): number {
   if (amount <= DRY_UNTIL) return 1;
@@ -159,12 +150,10 @@ export function rollThinHz(amount: number): number {
 export function createChannelFx(ctx: BaseAudioContext, source: AudioNode, output: AudioNode, bpm = 120): ChannelFx {
   const roll = createRollStage(ctx);
   const gate = createGateStage(ctx);
-  const flanger = createFlangerStage(ctx);
-  const phaser = createPhaserStage(ctx);
   const echo = createEchoStage(ctx);
   const reverb = createReverbStage(ctx);
-  // The chop and the sweeps come first, so the echo and the room fill their gaps.
-  const stages = [roll, gate, flanger, phaser, echo, reverb];
+  // The chop comes first, so the echo and the room fill its gaps.
+  const stages = [roll, gate, echo, reverb];
   stages.forEach((stage, i) => stage.output.connect(stages[i + 1]?.input ?? output));
   try {
     source.disconnect(output);
@@ -175,7 +164,7 @@ export function createChannelFx(ctx: BaseAudioContext, source: AudioNode, output
 
   const settings = defaultFx();
   const fx: ChannelFx = {
-    ctx, roll, gate, flanger, phaser, echo, reverb, settings, bpm, rolling: null, echoLength: settings.echo.length, leavingAt: null, busyUntil: 0,
+    ctx, roll, gate, echo, reverb, settings, bpm, rolling: null, echoLength: settings.echo.length, leavingAt: null, busyUntil: 0,
   };
   applyEchoTimes(fx, ctx.currentTime);
   void measureFeedbackLag().then(() => applyEchoTimes(fx, ctx.currentTime));
@@ -184,15 +173,13 @@ export function createChannelFx(ctx: BaseAudioContext, source: AudioNode, output
 }
 
 /**
- * Puts the channel's effects at `settings`. With the deck's `beats` the roll, the gate and the
- * sweeps land on its grid; without them they start where they are.
+ * Puts the channel's effects at `settings`. With the deck's `beats` the roll and the gate land
+ * on its grid; without them they start where they are.
  */
 export function setFx(fx: ChannelFx, settings: FxSettings, beats: DeckBeats | null = null): void {
   fx.settings = Object.fromEntries(FX_TYPES.map(({ type }) => [type, { ...settings[type] }])) as FxSettings;
   for (const type of RESTING_TYPES) if (settings[type].on) wake(fx[type]);
   applyGate(fx, beats);
-  applyFlanger(fx, beats);
-  applyPhaser(fx, beats);
   applyReverb(fx);
   // A track on its way out in an echo has the roll and the echo to itself.
   if (fx.leavingAt !== null) return;
@@ -200,15 +187,15 @@ export function setFx(fx: ChannelFx, settings: FxSettings, beats: DeckBeats | nu
   applyEcho(fx);
 }
 
-/** The deck's playing tempo (track BPM × rate): echo time and sweeps follow it. A running roll keeps its slice. */
+/** The deck's playing tempo (track BPM × rate): the echo and the gate follow it. A running roll keeps its slice. */
 export function setFxTempo(fx: ChannelFx, bpm: number): void {
   if (!(bpm > 0) || bpm === fx.bpm) return;
   fx.bpm = bpm;
   glideEchoTimes(fx, fx.ctx.currentTime);
-  for (const type of LFO_TYPES) setLfoHz(fx.ctx, fx[type].lfo, lfoHz(fx, type));
+  setLfoHz(fx.ctx, fx.gate.lfo, gateHz(fx));
 }
 
-const RESTING_TYPES = ['flanger', 'phaser', 'echo', 'reverb'] as const;
+const RESTING_TYPES = ['echo', 'reverb'] as const;
 
 /**
  * Lets the effects that are off rest: they cost nothing until they are used again. For when
@@ -222,100 +209,67 @@ export function restFx(fx: ChannelFx): void {
 /** Longer than any tail: the long room, or an echo let go. */
 export const FX_TAIL_SECONDS = 12;
 
-const LFO_TYPES = ['gate', 'flanger', 'phaser'] as const;
-type LfoType = (typeof LFO_TYPES)[number];
-
 /** Whether anything is on whose cycle has to be kept on the deck's beats (see `alignFx`). */
 export function hasRunningCycle(fx: ChannelFx): boolean {
-  return LFO_TYPES.some((type) => fx.settings[type].on);
+  return fx.settings.gate.on;
 }
 
-/** Phase errors worth restarting a cycle for: heard on the gate at once, on a sweep much later. */
-const ALIGN_TOLERANCE_SECONDS: Record<LfoType, number> = { gate: 0.006, flanger: 0.08, phaser: 0.05 };
+/** How far off the beat the gate may run before it is set right: more is heard. */
+const ALIGN_TOLERANCE_SECONDS = 0.006;
 
-/** Puts running cycles back on the deck's beats after a seek, a loop or a jump; call it regularly. */
+/** Puts a running gate back on the deck's beats after a seek, a loop or a jump; call it regularly. */
 export function alignFx(fx: ChannelFx, beats: DeckBeats): void {
   const at = fx.ctx.currentTime + START_LEAD;
-  for (const type of LFO_TYPES) {
-    const { lfo } = fx[type];
-    if (!fx.settings[type].on || !lfo.source || at < lfo.from) continue;
-    const wanted = cyclePhase(fx, type, beats, at);
-    let error = lfoPhase(lfo, at) - wanted;
-    error -= Math.round(error);
-    if (Math.abs(error) / lfo.hz > ALIGN_TOLERANCE_SECONDS[type]) startLfo(fx.ctx, lfo, at, wanted, lfoHz(fx, type));
-  }
+  const { lfo } = fx.gate;
+  if (!fx.settings.gate.on || !lfo.source || at < lfo.from) return;
+  const wanted = gatePhase(fx, beats, at);
+  let error = lfoPhase(lfo, at) - wanted;
+  error -= Math.round(error);
+  if (Math.abs(error) / lfo.hz > ALIGN_TOLERANCE_SECONDS) startLfo(fx.ctx, lfo, at, wanted, gateHz(fx));
 }
 
-function lfoHz(fx: ChannelFx, type: LfoType): number {
-  return fx.bpm / 60 / fx.settings[type].length;
+function gateHz(fx: ChannelFx): number {
+  return fx.bpm / 60 / fx.settings.gate.length;
 }
 
-function cyclePhase(fx: ChannelFx, type: LfoType, beats: DeckBeats, at: number): number {
-  // The gate opens a hair before the beat, like every cut here.
-  const phase = beats.beatAt(at + (type === 'gate' ? EARLY_SECONDS : 0)) / fx.settings[type].length;
+/** The gate opens a hair before the beat, like every cut here. */
+function gatePhase(fx: ChannelFx, beats: DeckBeats, at: number): number {
+  const phase = beats.beatAt(at + EARLY_SECONDS) / fx.settings.gate.length;
   return phase - Math.floor(phase);
 }
 
-/** Starts, re-times or stops an effect's cycle to match its settings. */
-function runCycle(fx: ChannelFx, type: LfoType, beats: DeckBeats | null): void {
-  const { ctx } = fx;
-  const { lfo } = fx[type];
-  if (!fx.settings[type].on) {
-    if (lfo.source) stopLfo(lfo, ctx.currentTime + 12 * SMOOTHING);
-    return;
-  }
-  const hz = lfoHz(fx, type);
-  if (lfo.source && Math.abs(lfo.hz / hz - 1) < 1e-6) return;
-  const at = ctx.currentTime + (lfo.source ? START_LEAD : 0);
-  startLfo(ctx, lfo, at, beats ? cyclePhase(fx, type, beats, at) : 0, hz);
-}
-
 function applyGate(fx: ChannelFx, beats: DeckBeats | null): void {
+  const { ctx } = fx;
+  const { lfo, input, depth } = fx.gate;
   const { on, amount } = fx.settings.gate;
-  const depth = on ? clamp(amount, 0, 1) : 0;
-  runCycle(fx, 'gate', beats);
-  const at = fx.ctx.currentTime;
-  glide(fx.gate.input.gain, 1 - depth, at, SMOOTHING / 4);
-  glide(fx.gate.depth.gain, depth, at, SMOOTHING / 4);
-}
-
-function applyFlanger(fx: ChannelFx, beats: DeckBeats | null): void {
-  const { on } = fx.settings.flanger;
-  const amount = on ? clamp(fx.settings.flanger.amount, 0, 1) : 0;
-  runCycle(fx, 'flanger', beats);
-  const at = fx.ctx.currentTime;
-  applySweep(fx.flanger, on, 1 - 0.37 * amount * amount, at);
-  // All the way up: (1 + z)(1 + z²/2) at the level of the plain signal, i.e. full notches
-  // between narrow peaks, what feedback does in a flanger that can have it.
-  const levels = [0.63 * amount, 0.32 * amount * amount, 0.32 * amount * amount];
-  for (const copies of fx.flanger.copies) copies.forEach((copy, i) => glide(copy.gain, levels[i], at, SMOOTHING));
-}
-
-function applyPhaser(fx: ChannelFx, beats: DeckBeats | null): void {
-  const { on } = fx.settings.phaser;
-  const amount = on ? clamp(fx.settings.phaser.amount, 0, 1) : 0;
-  runCycle(fx, 'phaser', beats);
-  const at = fx.ctx.currentTime;
-  applySweep(fx.phaser, on, 1 - 0.3 * amount * amount, at);
-  glide(fx.phaser.wet.gain, 0.7 * amount, at, SMOOTHING);
-}
-
-/** `keep`: how much of the untreated signal stays in above the bass (the bass always does). */
-function applySweep(stage: FlangerStage | PhaserStage, on: boolean, keep: number, at: number): void {
-  glide(stage.keep.dry.gain, keep, at, SMOOTHING);
-  glide(stage.keep.bass.gain, 1 - keep, at, SMOOTHING);
-  glide(stage.send.gain, on ? 1 : 0, at, SMOOTHING);
+  const now = ctx.currentTime;
+  const hz = gateHz(fx);
+  if (!on) {
+    if (lfo.source) stopLfo(lfo, now + 12 * SMOOTHING);
+  } else if (!lfo.source || Math.abs(lfo.hz / hz - 1) >= 1e-6) {
+    const at = now + (lfo.source ? START_LEAD : 0);
+    startLfo(ctx, lfo, at, beats ? gatePhase(fx, beats, at) : 0, hz);
+  }
+  const cut = on ? clamp(amount, 0, 1) : 0;
+  glide(input.gain, 1 - cut, now, SMOOTHING / 4);
+  glide(depth.gain, cut, now, SMOOTHING / 4);
 }
 
 function applyReverb(fx: ChannelFx): void {
   const { on, amount, length } = fx.settings.reverb;
   const at = fx.ctx.currentTime;
-  glide(fx.reverb.dry.gain, on ? dryLevel(amount) : 1, at, SMOOTHING);
+  glideDry(fx.reverb, on ? dryLevel(amount) : 1, at);
   if (on) {
     glide(fx.reverb.wet.gain, REVERB_WET * Math.sin((Math.min(1, amount / 0.8) * Math.PI) / 2), at, SMOOTHING);
     fx.reverb.room(length);
   }
   for (const [seconds, send] of fx.reverb.rooms) glide(send.gain, on && seconds === length ? 1 : 0, at, SMOOTHING);
+}
+
+/** How much of the track stays in beside an effect; its lows always do. */
+function glideDry({ dry, lows }: DryPath, level: number, at: number): void {
+  glide(dry.gain, level, at, SMOOTHING);
+  glide(lows.gain, 1 - level, at, SMOOTHING);
 }
 
 // --- Echo -------------------------------------------------------------------
@@ -355,7 +309,7 @@ function applyEcho(fx: ChannelFx): void {
   const { echo } = fx;
   const at = fx.ctx.currentTime;
   const target = echoTargets(fx);
-  glide(echo.dry.gain, target.dry, at, SMOOTHING);
+  glideDry(echo, target.dry, at);
   glide(echo.send.gain, target.send, at, SMOOTHING / 4);
   glide(echo.second.gain, target.second, at, SMOOTHING);
   const { length } = fx.settings.echo;
@@ -476,6 +430,7 @@ export function scheduleLeave(fx: ChannelFx, at: number): number {
   cut(roll.feed.gain, 0, at, track);
   cut(roll.feedback.gain, 0, at, slice);
   cut(echo.dry.gain, 1, at);
+  cut(echo.lows.gain, 0, at);
   cut(echo.send.gain, 1, at);
   cut(echo.wet.gain, LEAVE_WET, at);
   cut(echo.second.gain, LEAVE_REPEAT, at);
@@ -496,6 +451,7 @@ export function endLeave(fx: ChannelFx): void {
     [roll.feed.gain, 1],
     [roll.feedback.gain, 0],
     [echo.dry.gain, target.dry],
+    [echo.lows.gain, 1 - target.dry],
     [echo.send.gain, target.send],
   ];
   // Its tail rings out as it was, unless the echo is on.
