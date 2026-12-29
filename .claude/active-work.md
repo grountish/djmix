@@ -10,6 +10,11 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — effects: no flanger/phaser, echo and reverb without lows, new pads — IN PROGRESS (2026-12-29)
+
+Files: `engine/fx.ts`, `engine/fxNodes.ts`, `engine/fx.test.ts`, `fxEngine.ts`, `FxStrip.tsx`, `fxText.ts`, `index.css`
+(the `.fx-` rules), `e2e/fx.spec.ts`.
+
 ## Session e197f950 — deck title shows the track in the list — DONE `d2917ab` (2026-12-29)
 
 A click on a deck's track name (`onShowTrack` in Deck.tsx, `shownTrack` in App.tsx) scrolls Browser.tsx to its row.
