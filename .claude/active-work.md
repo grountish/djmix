@@ -10,9 +10,10 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — the mix region on the waveforms, easier to see — IN PROGRESS (2026-12-29)
+## Session e197f950 — the mix region on the waveforms, easier to see — DONE `f1fec55` (2026-12-29)
 
-Files: `Waveform.tsx` (`drawMarks` and the overview's drawing of it; not the music strip or the label at the bottom left).
+One colour (`MIX_RGB` in Waveform.tsx) for the overlap on both decks; the music strip and the label at the bottom left
+are untouched. Every file is free.
 
 ## Session e197f950 — effects: no flanger/phaser, echo and reverb without lows, new pads — IN PROGRESS (2026-12-29)
 
