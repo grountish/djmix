@@ -10,6 +10,16 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
+## Session e197f950 — drum breaks: only the drums of two songs overlap — IN PROGRESS (2026-12-29)
+
+Two songs with voices talk over each other in a blend. Tracks are now split in three (drums, bassline, the rest);
+`mix/bridge.ts` replaces a finished plan by a "drum break" (new default) or "drums first" when both songs would be in the
+foreground. New: `mix/bridge.ts`, `mix/splitPlan.ts`, `mix/trackLevels.ts`. Changed: `mixGraph.ts` (`DeckChannel.bass` →
+`parts`), `deckPlayer.ts` (`setBass` → `setParts`), `offlineMix.ts`, `playbackEngine.ts`, `runner.ts` (`bassLanes` →
+`partLanes`), `bassSwap.ts`, `stems.ts`, `electron/stems.cjs`, `stemSplitter.py`, `useBasslines.ts` → `useStems.ts`,
+`BasslineStatus.tsx` → `StemStatus.tsx`; a few lines in `automixController.ts`, `useAutoDj.ts`, `AppContext.tsx`,
+`mixerPrefs.ts`, `App.tsx`, and two `export`s in `planner.ts`. I work on a copy and put only my own lines in here.
+
 ## Session e197f950 — the bass as its own part, so Auto swaps only the bassline — DONE `fba8eda` (2026-12-29)
 
 Demucs splits each track once in the background (`electron/stems.cjs` + `stemSplitter.py`, a Python environment in
