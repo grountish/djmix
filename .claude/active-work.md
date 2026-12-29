@@ -12,8 +12,8 @@ own Vite on :5174 with HMR off, so edits don't reload the page under a running t
 
 ## Session e197f950 — effects: no flanger/phaser, echo and reverb without lows, new pads — IN PROGRESS (2026-12-29)
 
-Files: `engine/fx.ts`, `engine/fxNodes.ts`, `engine/fx.test.ts`, `fxEngine.ts`, `FxStrip.tsx`, `fxText.ts`, `index.css`
-(the `.fx-` rules), `e2e/fx.spec.ts`.
+Sound part done in `f2f6395` (`fx.ts`, `fxNodes.ts`, `fxEngine.ts` are free). The new look of the pads waits for the
+user's choice; still mine: `FxStrip.tsx`, `fxText.ts`, the `.fx-` rules in `index.css`, `e2e/fx.spec.ts`.
 
 ## Session e197f950 — deck title shows the track in the list — DONE `d2917ab` (2026-12-29)
 
