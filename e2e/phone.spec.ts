@@ -1,5 +1,6 @@
 import { expect, test, type Browser, type Locator, type Page } from '@playwright/test';
 import type { PhoneStatus } from '../src/store/usePhoneRemote';
+import { addTracks, waitForAnalysis } from './live';
 
 /**
  * The queue on a phone: the app's page, the real server (on this machine only) and the phone's
@@ -202,4 +203,54 @@ test('the queue may change on the Mac while the phone is dragging', async ({ pag
   await page.getByRole('button', { name: /^PHONE/ }).click();
   await page.getByRole('button', { name: 'Turn off' }).click();
   await expect(phone.locator('#notice')).toContainText('Turned off on the Mac');
+});
+
+test('the library starts with the best next tracks', async ({ page, browser }) => {
+  const server = await openApp(page);
+  // By title these come last, and "Zebra" before "Zoo".
+  await addTracks(page, [
+    { id: 'Zebra', bodyBars: 8, bpm: 129 },
+    { id: 'Zoo', bodyBars: 8, bpm: 126 },
+    { id: 'Zulu', bodyBars: 8, bpm: 125 },
+  ]);
+  await waitForAnalysis(page, ['Zebra', 'Zoo', 'Zulu']);
+  await page.getByRole('button', { name: 'PHONE' }).click();
+  await page.getByRole('button', { name: 'Turn on' }).click();
+  const phone = await openPhone(browser, server.status().url!);
+  const list = phone.locator('#library-list');
+  const titles = async (count: number) => (await phone.locator('#library-rows .title').allTextContents()).slice(0, count);
+  const heading = phone.locator('#best');
+
+  // Nothing to go by yet: A to Z.
+  await expect.poll(() => titles(2)).toEqual(['Adonde', 'Babe']);
+  await expect(heading).toBeHidden();
+
+  // A track on a deck: what goes with it, then the others.
+  await page.evaluate(() => {
+    const { actions, getState } = window.__djmix!;
+    return (actions as { loadToDeck: (deck: string, track: unknown) => Promise<void> }).loadToDeck('A', getState().tracks.find((t) => t.id === 'Zulu'));
+  });
+  await expect(heading).toHaveText('Best after Zulu');
+  await expect.poll(() => titles(3)).toEqual(['Zoo', 'Zebra', 'Adonde']);
+  await expect(phone.locator('#library-rows .divider')).toHaveText('Other tracks');
+
+  // Once one is added, what goes with that one; not at once, under the finger.
+  await phone.locator('#library').getByRole('button', { name: 'Add Zoo to the queue' }).tap();
+  await expect.poll(() => appQueue(page)).toEqual(['Zoo']);
+  expect(await titles(2)).toEqual(['Zoo', 'Zebra']);
+  await expect(heading).toHaveText('Best after Zoo');
+  await expect.poll(() => titles(2)).toEqual(['Zebra', 'Adonde']);
+
+  // Scrolled down, the list stays as it is and offers the new order.
+  await list.evaluate((el) => (el.scrollTop = 600));
+  await phone.waitForTimeout(900);
+  const before = await titles(40);
+  await phone.locator('#queue').getByRole('button', { name: 'Remove Zoo from the queue' }).tap();
+  const offer = phone.getByRole('button', { name: 'Show the best after Zulu' });
+  await expect(offer).toBeVisible();
+  expect(await titles(40)).toEqual(before);
+  await offer.tap();
+  await expect(heading).toHaveText('Best after Zulu');
+  expect(await titles(2)).toEqual(['Zoo', 'Zebra']);
+  expect(await list.evaluate((el) => el.scrollTop)).toBe(0);
 });

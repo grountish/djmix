@@ -11,6 +11,8 @@ const CONFIRM_MS = 2000;
 const SILENCE_MS = 25_000;
 /** How long a passing message stays. */
 const FLASH_MS = 4000;
+/** The library changes its order only this long after the last touch. */
+const REST_MS = 700;
 /** Dragging this close to an edge of the queue scrolls it. */
 const EDGE_PX = 56;
 
@@ -18,7 +20,7 @@ const NOTES = { played: 'Already played', far: 'Tempo too far for Auto', unready
 
 let library = [];
 let byId = new Map();
-let live = { auto: false, decks: [], queue: [], played: [], notes: {} };
+let live = { auto: false, decks: [], queue: [], played: [], notes: {}, best: null };
 /** The queue as changed here, until the Mac answers. */
 let wanted = null;
 let wantedTimer = 0;
@@ -104,8 +106,6 @@ const libraryRows = new Map();
 const drawn = new Map();
 
 function drawLibrary() {
-  const list = $('library-list');
-  const top = list.scrollTop;
   for (const id of libraryRows.keys()) if (!byId.has(id)) libraryRows.delete(id);
   for (const track of library) {
     const text = JSON.stringify(track);
@@ -113,11 +113,73 @@ function drawLibrary() {
     drawn.set(track.id, text);
     libraryRows.set(track.id, trackRow(track));
   }
-  $('library-rows').replaceChildren(...library.map((track) => libraryRows.get(track.id)));
-  search();
+  orderLibrary();
   markLibrary();
+}
+
+/** The best next tracks as listed now: `{ after, ids }`, or null for A to Z. */
+let listed = null;
+const divider = el('p', 'divider', 'Other tracks');
+/** A finger on the library, and when it was last there. */
+const touch = { down: false, at: 0, timer: 0 };
+
+/** The best next tracks first, then the others by title. */
+function orderLibrary() {
+  const list = $('library-list');
+  const top = list.scrollTop;
+  const best = (listed?.ids ?? []).filter((id) => byId.has(id));
+  const ranked = new Set(best);
+  const others = library.filter((track) => !ranked.has(track.id)).map((track) => track.id);
+  const rows = (ids) => ids.map((id) => libraryRows.get(id));
+  $('library-rows').replaceChildren(...rows(best), ...(best.length ? [divider] : []), ...rows(others));
+  const after = byId.get(listed?.after)?.title;
+  $('best').textContent = after === undefined ? '' : best.length ? `Best after ${after}` : `No close match after ${after}`;
+  search();
   list.scrollTop = top;
 }
+
+/** Takes over the Mac's latest ranking, unless that would move rows someone is looking at or touching. */
+function rankLibrary() {
+  clearTimeout(touch.timer);
+  const { best } = live;
+  const stale = JSON.stringify(best) !== JSON.stringify(listed);
+  const atTop = $('library-list').scrollTop < 8;
+  const rest = touch.at + REST_MS - Date.now();
+  if (stale && atTop && !touch.down && !drag) {
+    if (rest > 0) touch.timer = setTimeout(rankLibrary, rest);
+    else {
+      listed = best;
+      orderLibrary();
+    }
+  }
+  // Further down the list the new order is only offered, and only when it is for another track.
+  const after = atTop || best?.after === listed?.after ? undefined : byId.get(best?.after)?.title;
+  $('best-new').hidden = after === undefined;
+  $('best-new').textContent = `Show the best after ${after} ↑`;
+  $('best').hidden = after !== undefined || !$('best').textContent;
+}
+
+$('best-new').addEventListener('click', () => {
+  $('library-list').scrollTop = 0;
+  touch.at = 0;
+  rankLibrary();
+});
+$('library-list').addEventListener('pointerdown', () => {
+  touch.down = true;
+  touch.at = Date.now();
+});
+for (const event of ['pointerup', 'pointercancel']) {
+  document.addEventListener(event, () => {
+    if (!touch.down) return;
+    touch.down = false;
+    touch.at = Date.now();
+    rankLibrary();
+  });
+}
+$('library-list').addEventListener('scroll', () => {
+  touch.at = Date.now();
+  rankLibrary();
+});
 
 /** What the library rows say about the queue: in it, played already. */
 function markLibrary() {
@@ -143,6 +205,8 @@ function search() {
     libraryRows.get(track.id).hidden = !hit;
     if (hit) shown++;
   }
+  const rows = [...$('library-rows').children];
+  divider.hidden = !rows.slice(rows.indexOf(divider) + 1).some((row) => !row.hidden);
   $('library-count').textContent = shown;
   $('library-empty').hidden = shown > 0;
   $('library-empty').textContent = library.length ? 'No track matches.' : 'The library is empty.';
@@ -153,6 +217,7 @@ function draw() {
   if (drag) return;
   drawQueue();
   markLibrary();
+  rankLibrary();
 }
 
 /* Asking the Mac ----------------------------------------------------------------------- */

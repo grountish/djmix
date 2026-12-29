@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from './AppContext';
-import { applyPhoneCommand, type Follows, type PhoneCommand, phoneLibrary, phoneLive } from './phoneQueue';
+import { applyPhoneCommand, type PhoneCommand, phoneLibrary, phoneLive, type PhoneRules } from './phoneQueue';
 
 export interface PhoneStatus {
   on: boolean;
@@ -39,8 +39,11 @@ export interface PhoneRemote {
 
 const OFF: PhoneStatus = { on: false, url: null, phones: 0 };
 
-/** Keeps the phone page up to date with the library, the decks and the queue, and does what it asks. */
-export function usePhoneRemote(follows?: Follows): PhoneRemote {
+/** The best next tracks are worked out again this often: their scores improve while the app plans mixes in the background. */
+const RANK_MS = 10_000;
+
+/** Keeps the phone page up to date with the library, the decks and the queue, and does what it asks. `rules` must keep its identity. */
+export function usePhoneRemote(rules?: PhoneRules): PhoneRemote {
   const { state, actions } = useApp();
   const { editQueue } = actions;
   const [status, setStatus] = useState<PhoneStatus>(OFF);
@@ -76,7 +79,15 @@ export function usePhoneRemote(follows?: Follows): PhoneRemote {
   const { on } = status;
   const library = useMemo(() => (on ? JSON.stringify(phoneLibrary(state.tracks)) : null), [on, state.tracks]);
   const { deckA, deckB, queue, played } = state;
-  const auto = state.automix.enabled;
+  const { enabled: auto, direction, style, next } = state.automix;
+  const incoming = next?.live ? next.incoming : null;
+  const [round, setRound] = useState(0);
+  const watched = status.phones > 0;
+  useEffect(() => {
+    if (!watched) return;
+    const timer = setInterval(() => setRound((n) => n + 1), RANK_MS);
+    return () => clearInterval(timer);
+  }, [watched]);
   const live = useMemo(
     () =>
       on
@@ -87,16 +98,19 @@ export function usePhoneRemote(follows?: Follows): PhoneRemote {
                 queue,
                 played,
                 auto,
+                direction,
+                style,
+                incoming,
                 decks: {
                   A: { track: deckA.track, loading: deckA.loading, playing: deckA.playback.isPlaying },
                   B: { track: deckB.track, loading: deckB.loading, playing: deckB.playback.isPlaying },
                 },
               },
-              follows,
+              rules,
             ),
           )
         : null,
-    [on, state.tracks, queue, played, auto, deckA.track, deckA.loading, deckA.playback.isPlaying, deckB.track, deckB.loading, deckB.playback.isPlaying, follows],
+    [on, round, state.tracks, queue, played, auto, direction, style, incoming, deckA.track, deckA.loading, deckA.playback.isPlaying, deckB.track, deckB.loading, deckB.playback.isPlaying, rules],
   );
 
   // Covers go over once each; the server forgets them when it is switched off.
