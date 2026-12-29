@@ -60,11 +60,13 @@ function spectralColor(low: number, mid: number, high: number): string {
 const WAVE_BG = '#0b0b0f';
 const PLAYHEAD = '#ff5a3c';
 const CUE = '#ffffff';
-/** The next mix, on both decks: a colour no waveform, phrase or deck has. */
-const MIX_RGB = '224,64,251';
-const MIX_INK = '#14061a';
+/** The next mix, on both decks, like the frame of a crop: no waveform, phrase or deck is a light neutral. */
+const MIX_RGB = '240,228,200';
+const MIX_INK = '#1a1710';
 /** Behind the overview's waveform where the mix is. */
-const MIX_DEEP = '#5b1768';
+const MIX_DEEP = '#4a4232';
+/** Width of the frame around the mix. */
+const MIX_EDGE = 3;
 const LOOP_RGB = '232,197,71';
 
 /** Room the overview's strips keep above and below the mix block. */
@@ -80,9 +82,9 @@ function overviewHalf(data: number[], px: number, columns: number, centerY: numb
 }
 
 /**
- * Draws the next mix over a waveform: where the two tracks overlap, the entry and the bass swap
- * as lines, the looped phrase hatched. Over the large waveform the overlap is a tint and the
- * lines are labelled; in the `overview`, a few pixels high, the waveform itself takes the mix's
+ * Draws the next mix over a waveform: a frame where the two tracks overlap, the entry and the bass
+ * swap as lines, the looped phrase between dashed lines. Over the large waveform the overlap is
+ * tinted and the lines are labelled; in the `overview`, a few pixels high, the waveform itself takes the mix's
  * colour (a tint is lost on it, a loud track fills the whole height). `x(time)` maps track time to a pixel and may return values outside [0, w].
  */
 function drawMarks(
@@ -102,7 +104,8 @@ function drawMarks(
   // past it; the incoming track plays on after its loop, and its marks are in its own bars.
   const drawnEnd = marks.role === 'outgoing' ? loopEnd : Infinity;
   const x0 = barX(marks.startBar);
-  const x1 = barX(Math.min(marks.startBar + marks.overlapBars, drawnEnd));
+  const endBar = marks.startBar + marks.overlapBars;
+  const x1 = barX(Math.min(endBar, drawnEnd));
   const visible = (a: number, b: number) => b >= 0 && a <= w;
   ctx.save();
   if (marks.overlapBars > 0 && visible(x0, x1)) {
@@ -118,20 +121,20 @@ function drawMarks(
         ctx.fillRect(px, h / 2 - half, 1, half * 2);
       }
     } else {
-      ctx.fillStyle = `rgba(${MIX_RGB},${0.3 * alpha})`;
+      ctx.fillStyle = `rgba(${MIX_RGB},${0.24 * alpha})`;
       ctx.fillRect(left, 0, right - left, h);
       // Solid along both edges: visible however dense the waveform under it is.
       ctx.fillStyle = `rgb(${MIX_RGB})`;
-      ctx.fillRect(left, 0, right - left, 4);
-      ctx.fillRect(left, h - 4, right - left, 4);
+      ctx.fillRect(left, 0, right - left, MIX_EDGE);
+      ctx.fillRect(left, h - MIX_EDGE, right - left, MIX_EDGE);
     }
+    // The entry line closes the frame on the left; a loop's end isn't the end of the mix.
+    if (endBar <= drawnEnd && x1 <= w) ctx.fillRect(Math.floor(x1) - MIX_EDGE, 0, MIX_EDGE, h);
   }
   if (marks.loop) {
     const lx0 = barX(marks.loop.startBar);
     const lx1 = barX(loopEnd);
     if (visible(lx0, lx1)) {
-      ctx.fillStyle = `rgba(${LOOP_RGB},${0.12 * alpha})`;
-      ctx.fillRect(Math.max(0, lx0), 0, Math.min(w, lx1) - Math.max(0, lx0), h);
       ctx.strokeStyle = `rgba(${LOOP_RGB},${0.9 * alpha})`;
       ctx.lineWidth = 1;
       ctx.setLineDash([3, 3]);
@@ -153,7 +156,7 @@ function drawMarks(
   const line = (px: number, label: string, dashed: boolean) => {
     if (px < 0 || px > w) return;
     ctx.strokeStyle = overview && dashed ? MIX_INK : `rgb(${MIX_RGB})`;
-    ctx.lineWidth = dashed ? 1 : 3;
+    ctx.lineWidth = dashed ? 1 : MIX_EDGE;
     ctx.setLineDash(dashed ? [4, 3] : []);
     ctx.beginPath();
     ctx.moveTo(Math.floor(px) + 0.5, 0);

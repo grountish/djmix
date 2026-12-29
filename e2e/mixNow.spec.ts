@@ -58,6 +58,17 @@ test('Mix now four seconds before the end, at a held tempo: blends, never jumps'
     actions.startDeck('A');
   }, durations[0] - SECONDS_LEFT * (HOLD_BPM / BPM.a) - 1);
   await page.waitForTimeout(1000);
+  // The decks show where the mix is once there is one, not what Mix now would do.
+  const framed = () =>
+    page.locator('.wave-overview').evaluateAll((canvases) =>
+      (canvases as HTMLCanvasElement[]).map((canvas) => {
+        const { data } = canvas.getContext('2d')!.getImageData(0, 0, canvas.width, canvas.height);
+        for (let i = 0; i < data.length; i += 4) if (data[i] === 240 && data[i + 1] === 228 && data[i + 2] === 200) return true;
+        return false;
+      }),
+    );
+  await expect.poll(() => page.evaluate(() => window.__djmix!.getState().automix.next !== null)).toBe(true);
+  expect(await framed()).toEqual([false, false]);
   await page.evaluate(() => {
     window.__djmix!.setPlanPolicy({ maxOverlapBars: 16 });
     (window.__djmix!.actions as unknown as Actions).triggerAutomix('now');
@@ -70,6 +81,7 @@ test('Mix now four seconds before the end, at a held tempo: blends, never jumps'
   expect(pressed.kind).toBe('blend');
   expect(pressed.overlapBars).toBeGreaterThanOrEqual(8);
   expect(pressed.loop).not.toBeNull();
+  await expect.poll(framed).toEqual([true, true]);
 
   // The top bar: only the time to the next track, then its name; the plan on hover.
   const bar = page.locator('.nextmix-text');
@@ -81,6 +93,7 @@ test('Mix now four seconds before the end, at a held tempo: blends, never jumps'
     .poll(() => page.evaluate(() => window.__djmix!.getState().automix.isTransitioning), { timeout: 90_000, intervals: [1000] })
     .toBe(false);
   await page.waitForTimeout(1500);
+  expect(await framed()).toEqual([false, false]);
   expect(await bpmOf('B')).toBeCloseTo(HOLD_BPM, 2);
 
   // The last deck runs out; Mix now then plays the other one instead of restarting it.

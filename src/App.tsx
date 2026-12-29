@@ -238,10 +238,12 @@ export function App() {
   const [shownTrack, setShownTrack] = useState<{ id: string } | null>(null);
   const showTrack = useCallback((id: string) => setShownTrack({ id }), []);
 
-  // The next mix, in each deck's own bars, for the waveforms.
+  // The next mix, in each deck's own bars, for the waveforms: only one that is coming, by Auto or
+  // by Mix now. Until then `next` is what Mix now would do, which only the top bar tells.
   const next = state.automix.next;
+  const mixIsComing = !!next && (next.live || state.automix.enabled);
   const marksFor = (deck: 'A' | 'B'): MixMarks | null => {
-    if (!next) return null;
+    if (!next || !mixIsComing) return null;
     const track = (deck === 'A' ? state.deckA : state.deckB).track;
     const { plan } = next;
     if (next.outgoing === deck && track?.id === next.outgoingTrackId) {
