@@ -68,7 +68,8 @@ npm run build:electron
 ### Install on this Mac
 
 ```bash
-# Build the app and put it in /Applications as "DJ Mix" (run again to update it)
+# Build the last commit and put it in /Applications as "DJ Mix" (run again to update it).
+# Uncommitted changes stay out.
 npm run install:mac
 ```
 
