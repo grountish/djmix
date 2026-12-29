@@ -10,9 +10,10 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — the mix region: a calmer colour, shown only when a mix is coming — IN PROGRESS (2026-12-29)
+## Session e197f950 — the mix region: a calmer colour, shown only when a mix is coming — DONE `cf6866a` (2026-12-29)
 
-`Waveform.tsx` (the `MIX_*` constants and `drawMarks`) and `marksFor` in `App.tsx`.
+Ivory (`MIX_RGB` in Waveform.tsx) instead of magenta. `marksFor` in `App.tsx` gives marks only with Auto on or while
+`next.live`; `mixNow.spec.ts` checks it. Every file is free; the uncommitted "prepared Auto" lines are unchanged.
 
 ## Session e197f950 — drum breaks: only the drums of two songs overlap — DONE `b5e81ec` (2026-12-29)
 
