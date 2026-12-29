@@ -10,33 +10,23 @@ https://miltonmannarino.github.io/djmix-features/ — what changed, how to test,
 Shared dev server: Vite on :5173 (+ Electron). The live tests (`npm run test:live`) start their
 own Vite on :5174 with HMR off, so edits don't reload the page under a running test.
 
-## Session e197f950 — drum breaks: only the drums of two songs overlap — IN PROGRESS (2026-12-29)
+## Session e197f950 — drum breaks: only the drums of two songs overlap — DONE `b5e81ec` (2026-12-29)
 
-Two songs with voices talk over each other in a blend. Tracks are now split in three (drums, bassline, the rest);
-`mix/bridge.ts` replaces a finished plan by a "drum break" (new default) or "drums first" when both songs would be in the
-foreground. New: `mix/bridge.ts`, `mix/splitPlan.ts`, `mix/trackLevels.ts`. Changed: `mixGraph.ts` (`DeckChannel.bass` →
-`parts`), `deckPlayer.ts` (`setBass` → `setParts`), `offlineMix.ts`, `playbackEngine.ts`, `runner.ts` (`bassLanes` →
-`partLanes`), `bassSwap.ts`, `stems.ts`, `electron/stems.cjs`, `stemSplitter.py`, `useBasslines.ts` → `useStems.ts`,
-`BasslineStatus.tsx` → `StemStatus.tsx`; a few lines in `automixController.ts`, `useAutoDj.ts`, `AppContext.tsx`,
-`mixerPrefs.ts`, `App.tsx`, and two `export`s in `planner.ts`. I work on a copy and put only my own lines in here.
+Tracks are split once in three (drums, bassline, the rest = voices and instruments) by `electron/stems.cjs` +
+`stemSplitter.py` (Python environment in userData/stems, `npm run stems:setup`); `store/useStems.ts` and `StemStatus.tsx`
+show it in the bottom bar. A deck plays the three as six channels of one stretched signal (`DeckPlayer.setParts`,
+`DeckChannel.parts` in `mixGraph.ts`). `previewTransition` changes a finished plan between two split decks: when both songs
+would be in the foreground, `mix/bridge.ts` replaces it by a "drum break" (default) or "drums first" (`automix.bridge`;
+null = the plain `style`); otherwise `mix/bassSwap.ts` swaps only the basslines. `SplitPlan` (`mix/splitPlan.ts`) has the
+additions: `partLanes` move one part of a deck, `lanes` the whole deck. Replaces the entry on the separate bassline
+(`fba8eda`). Every file is free.
 
-## Session e197f950 — the bass as its own part, so Auto swaps only the bassline — DONE `fba8eda` (2026-12-29)
+For whoever is on the uncommitted "prepared Auto" work: in the working copy my lines sit beside yours, none of yours
+changed. A bridge is made from your finished plan but keeps only its tempo, entry and warnings, so `cueAdvanceMs`,
+`leadSwapBar` and the like don't apply to it. In `planner.ts` I only export two constants.
 
-Demucs splits each track once in the background (`electron/stems.cjs` + `stemSplitter.py`, a Python environment in
-userData/stems made by `npm run stems:setup`; `store/useBasslines.ts`, `BasslineStatus.tsx` in the bottom bar). A deck
-plays rest and bassline as four channels of one stretched signal (`DeckPlayer.setBass`, `DeckChannel.bass` in
-`mixGraph.ts`). `mix/bassSwap.ts` changes a finished plan between two split decks: `lanes` then move only the kicks,
-`bassLanes` the basslines, `kickSwapBar` says when the kicks swap. `planner.ts`, `balance.ts`, `metrics.ts` and
-`mixPoints.ts` are untouched. Every file is free.
-
-For whoever is on the uncommitted "prepared Auto" work: my lines in `runner.ts`, `automixController.ts`, `stretch.ts`,
-`templates.ts`, `App.tsx`, `types/index.ts` and `main.js` sit beside yours, none of yours changed. For session 4ff3fd94:
-`connectPhone(…)` in the committed `main.js` stood inside the catch of `playlists:load` and never ran; it is at the end
-of the file now, as in the working copy.
-
-Failing in the working copy with and without this: `overlapPreview.test.ts` (2), `prepare.test.ts` "preserves a viable
-blend…", e2e `automix.spec.ts` ("No intro loop fits") and `playlists.spec.ts` "Auto keeps to its playlist" (6 BPM rule).
-On the commit alone `automix.spec.ts` passes.
+Failing in the working copy, not in this commit alone: e2e `automix.spec.ts` ("No intro loop fits") and
+`playlists.spec.ts` "Auto keeps to its playlist" (6 BPM rule). Unit tests: 414 of 414 pass in the working copy.
 
 ## Session 4ff3fd94 — the phone lists the best next tracks first — DONE `a9e0056` (2026-12-29)
 
