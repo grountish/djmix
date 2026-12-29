@@ -4,6 +4,8 @@ import type { DeckId } from './engine/mixGraph';
 import type { MixStyle, MixTiming } from './mix/mixPoints';
 import { planTransition, type PlanPolicy, type TransitionPlan } from './mix/planner';
 import { type LaneValues, TransitionRunner } from './mix/runner';
+import { barsWithBass, type SplitPlan, swapBasslineOnly } from './mix/bassSwap';
+import { deckBassline } from './stems';
 import { trackClock } from './mix/trackClock';
 import { getDeckPlayer, trackDeckTime } from './playbackEngine';
 
@@ -80,6 +82,19 @@ function remember(record: TransitionRecord): void {
  * with the user's corrections applied. Null when the outgoing deck isn't playing.
  */
 export function previewTransition(
+  outgoingId: DeckId,
+  outgoing: AudioAnalysis,
+  incoming: AudioAnalysis,
+  timing: MixTiming = 'end',
+  choices: MixChoices = {},
+): SplitPlan | null {
+  const plan = planFromDecks(outgoingId, outgoing, incoming, timing, choices);
+  if (!plan || !getDeckPlayer('A').isSplit || !getDeckPlayer('B').isSplit) return plan;
+  const bassline = deckBassline(outgoingId === 'A' ? 'B' : 'A');
+  return swapBasslineOnly(plan, outgoing, bassline && barsWithBass(bassline, incoming));
+}
+
+function planFromDecks(
   outgoingId: DeckId,
   outgoing: AudioAnalysis,
   incoming: AudioAnalysis,
@@ -228,14 +243,15 @@ export function cancelTransition(): { incomingId: DeckId; incomingStarted: boole
 }
 
 /** The plan in one line, without a lead-in: "32-bar blend at bar 97, … · 124.0 BPM · 8A→8A". */
-export function describePlan(plan: TransitionPlan): string {
+export function describePlan(plan: SplitPlan): string {
   const tempo = `${plan.tempo.meetBpm.toFixed(1)} BPM`;
   const keys = `${plan.harmonic.outgoingKey}→${plan.harmonic.incomingKey}`;
   const shift = plan.incomingSemitones ? ` (${plan.incomingSemitones > 0 ? '+' : ''}${plan.incomingSemitones} st)` : '';
   const out = plan.outgoingLoop;
   const outEnd = out ? Math.floor(out.startBar + out.bars) : 0;
   // A phrase repeated is a loop; anything longer reads as a jump back.
-  const loop = !out ? '' : out.bars === 8 ? `, looping bars ${out.startBar + 1}–${outEnd}` : `, jumping back to bar ${out.startBar + 1} after bar ${outEnd}`;
+  const repeat = !out ? '' : out.bars === 8 ? `, looping bars ${out.startBar + 1}–${outEnd}` : `, jumping back to bar ${out.startBar + 1} after bar ${outEnd}`;
+  const loop = `${plan.kickSwapBar && plan.kickSwapBar !== plan.bassSwapBar ? `, kick ${plan.kickSwapBar} bars in` : ''}${repeat}`;
   const at = Math.floor(plan.outgoingStartBar) + 1;
   const intro = plan.incomingLoop;
   const held = intro ? ` (its bars ${intro.startBar + 1}–${intro.startBar + intro.bars} played ${intro.repeats + 1}×)` : '';

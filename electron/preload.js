@@ -16,6 +16,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
   playlistsLoad: () => ipcRenderer.invoke('playlists:load'),
   playlistsSave: (playlists) => ipcRenderer.invoke('playlists:save', playlists),
   reportSave: (report) => ipcRenderer.invoke('report:save', report),
+  stemsReady: () => ipcRenderer.invoke('stems:ready'),
+  stemsHave: (keys) => ipcRenderer.invoke('stems:have', keys),
+  stemsRead: (key) => ipcRenderer.invoke('stems:read', key),
+  stemsSplit: (key, filePath) => ipcRenderer.invoke('stems:split', key, filePath),
 });
 
 /** The queue on a phone, see phoneRemote.cjs. */

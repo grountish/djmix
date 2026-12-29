@@ -1878,6 +1878,14 @@ select {
   text-overflow: ellipsis;
 }
 
+.status-basslines {
+  height: 18px;
+  margin-right: 10px;
+  padding: 0 7px;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
 .status-automix {
   color: var(--accent);
 }

@@ -2,8 +2,8 @@ import SignalsmithStretch, { type StretchNode } from 'signalsmith-stretch';
 
 export type { StretchNode };
 
-/** Creates the key-lock time-stretcher (Signalsmith Stretch) for one deck. */
-export type StretchFactory = (ctx: BaseAudioContext) => Promise<StretchNode>;
+/** Creates the key-lock time-stretcher (Signalsmith Stretch) for one deck; stereo unless told otherwise. */
+export type StretchFactory = (ctx: BaseAudioContext, channels?: number) => Promise<StretchNode>;
 
 /**
  * Input position that only ever reads silence (the stretcher zero-pads before the buffers).
@@ -16,7 +16,7 @@ const PROCESSOR_NAME = 'signalsmith-stretch';
  * Plays from loaded buffers only: no inputs, so the worklet never falls into its live-input
  * mode (some implementations hand an unconnected input a silent channel).
  */
-const NODE_OPTIONS: AudioWorkletNodeOptions = { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] };
+const NODE_OPTIONS = { numberOfInputs: 0, numberOfOutputs: 1, outputChannelCount: [2] } satisfies AudioWorkletNodeOptions;
 
 /** Per context: the worklet module registration (done through the library, once). */
 const registrations = new WeakMap<BaseAudioContext, Promise<void>>();
@@ -28,9 +28,9 @@ const registrations = new WeakMap<BaseAudioContext, Promise<void>>();
  * change, so the node is built by hand and parked before the processor is ready: messages
  * queued until then are replayed the instant it becomes ready, before it renders anything.
  */
-export const createStretchNode: StretchFactory = async (ctx) => {
+export const createStretchNode: StretchFactory = async (ctx, channels = 2) => {
   await registerProcessor(ctx);
-  const node = new AudioWorkletNode(ctx, PROCESSOR_NAME, NODE_OPTIONS);
+  const node = new AudioWorkletNode(ctx, PROCESSOR_NAME, { ...NODE_OPTIONS, outputChannelCount: [channels] });
   node.onprocessorerror = (event) => console.error('[stretch] processor error', event);
   return attach(node);
 };

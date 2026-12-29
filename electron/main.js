@@ -249,9 +249,6 @@ ipcMain.handle('playlists:load', async () => {
   } catch (error) {
     if (error.code !== 'ENOENT') console.error('Playlists load error:', error);
     return null;
-
-// The queue on a phone (off until switched on in the app)
-require('./phoneRemote.cjs').connectPhone(ipcMain, () => mainWindow);
   }
 });
 
@@ -267,6 +264,9 @@ ipcMain.handle('playlists:save', async (event, playlists) => {
     return false;
   }
 });
+
+// The bassline of each track as a part of its own
+require('./stems.cjs').connectStems(ipcMain, app);
 
 // Diagnostic reports (the "bad mix" button): a folder of files under userData/reports.
 ipcMain.handle('report:save', async (event, report) => {
@@ -286,3 +286,6 @@ ipcMain.handle('report:save', async (event, report) => {
     return null;
   }
 });
+
+// The queue on a phone (off until switched on in the app)
+require('./phoneRemote.cjs').connectPhone(ipcMain, () => mainWindow);

@@ -11,6 +11,7 @@
     "build:electron": "npm run build && electron-builder",
     "build:win": "npm run build:electron -- --win nsis --x64",
     "install:mac": "sh scripts/installMac.sh",
+    "stems:setup": "sh scripts/setupStems.sh",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",

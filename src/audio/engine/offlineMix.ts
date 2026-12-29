@@ -22,8 +22,8 @@ export function createOfflineMix(
     ctx,
     graph,
     decks: {
-      A: new DeckPlayer(ctx, graph.decks.A.input, createStretch),
-      B: new DeckPlayer(ctx, graph.decks.B.input, createStretch),
+      A: new DeckPlayer(ctx, graph.decks.A.input, createStretch, graph.decks.A.bass.input),
+      B: new DeckPlayer(ctx, graph.decks.B.input, createStretch, graph.decks.B.bass.input),
     },
   };
 }

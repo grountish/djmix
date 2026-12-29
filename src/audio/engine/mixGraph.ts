@@ -13,6 +13,12 @@ export interface DeckChannel {
   input: GainNode;
   /** 3-band isolator: each band can be cut to silence. */
   eq: Record<EqBand, GainNode>;
+  /**
+   * The bassline of a track that was split (see DeckPlayer.setBass): it comes in here instead of
+   * through `input`, so a mix can take it out and leave the kick. Its own isolator and trim keep
+   * the two parts adding up to the track.
+   */
+  bass: { input: GainNode; eq: Record<EqBand, GainNode>; fader: GainNode };
   filter: { lowpass: BiquadFilterNode; highpass: BiquadFilterNode };
   /** Channel (line) fader. */
   fader: GainNode;
@@ -61,12 +67,16 @@ export function createMixGraph(
     const input = ctx.createGain();
     const eqSum = ctx.createGain();
     const eq = createIsolator(ctx, input, eqSum);
+    const bassInput = ctx.createGain();
+    const bassFader = ctx.createGain();
+    const bass = { input: bassInput, eq: createIsolator(ctx, bassInput, bassFader), fader: bassFader };
+    bassFader.connect(eqSum);
     const lowpass = biquad(ctx, 'lowpass', ctx.sampleRate / 2, FILTER_Q_DB);
     const highpass = biquad(ctx, 'highpass', 0, FILTER_Q_DB);
     const fader = ctx.createGain();
     const crossfade = ctx.createGain();
     connectChain(eqSum, lowpass, highpass, fader, crossfade, master);
-    return { input, eq, filter: { lowpass, highpass }, fader, crossfade, fx: null };
+    return { input, eq, bass, filter: { lowpass, highpass }, fader, crossfade, fx: null };
   };
 
   const decks = { A: createChannel(), B: createChannel() };
@@ -187,9 +197,14 @@ export function scheduleCrossfade(
   }
 }
 
-/** EQ knob position (-1 kill … 0 unity … +1 = +6 dB) for one band. */
+/**
+ * EQ knob position (-1 kill … 0 unity … +1 = +6 dB) for one band. LOW takes the kick and the
+ * bassline together, wherever a mix had left them.
+ */
 export function setEqBand(graph: MixGraph, deck: DeckId, band: EqBand, position: number): void {
-  setParamSmooth(graph.decks[deck].eq[band].gain, eqKnobToGain(position), graph.ctx);
+  const { eq, bass } = graph.decks[deck];
+  for (const param of [eq[band].gain, bass.eq[band].gain]) setParamSmooth(param, eqKnobToGain(position), graph.ctx);
+  if (band === 'low') setParamSmooth(bass.fader.gain, 1, graph.ctx);
 }
 
 /** Filter knob position (-1 low-pass … 0 off … +1 high-pass). */
@@ -203,5 +218,6 @@ export function setFilter(graph: MixGraph, deck: DeckId, position: number): void
 
 /** Loudness trim in dB, applied before the EQ. */
 export function setTrim(graph: MixGraph, deck: DeckId, gainDb: number): void {
-  setParamSmooth(graph.decks[deck].input.gain, Math.pow(10, gainDb / 20), graph.ctx);
+  const { input, bass } = graph.decks[deck];
+  for (const param of [input.gain, bass.input.gain]) setParamSmooth(param, Math.pow(10, gainDb / 20), graph.ctx);
 }

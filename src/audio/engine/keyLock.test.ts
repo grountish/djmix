@@ -1,6 +1,7 @@
 import * as webAudio from 'node-web-audio-api';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { analyzeAudio } from '../analysis/analyzeAudio';
+import { BUTTERWORTH4_Q, filtfilt, lowpass } from '../analysis/dsp';
 import { synthesizeTrack } from '../analysis/syntheticTrack';
 import { createOfflineMix } from './offlineMix';
 import { createStretchNode } from './stretch';
@@ -125,5 +126,68 @@ describe('key lock', () => {
     const cents = (hz: number, target: number) => Math.abs(1200 * Math.log2(hz / target));
     expect(cents(await measure(0), 440)).toBeLessThan(10);
     expect(cents(await measure(1), 440 * Math.pow(2, 1 / 12))).toBeLessThan(10);
+  });
+});
+
+describe('a split track', () => {
+  // The same arrangement without its bassline: what is left over is the bassline, exactly.
+  const drums = synthesizeTrack({ bpm: 124, firstDownbeat: 0.1, sections: [{ bars: 12, kick: true, clap: true, hats: true, chords: true }] });
+  const rest = drums.channels.map((c) => c.map((v) => v * 0.5));
+  const bass = houseChannels.map((c, side) => c.map((v, i) => v - rest[side][i]));
+
+  /** Deck A stretched and shifted, before the EQ: 0 = the rest, 1 = the bassline. */
+  async function render(channels: Float32Array[], bassline?: Float32Array[]) {
+    const ctx = new webAudio.OfflineAudioContext({ numberOfChannels: 2, length: 12 * SAMPLE_RATE, sampleRate: SAMPLE_RATE });
+    const mix = createOfflineMix(ctx, ctx.createGain(), createStretchNode);
+    const taps = ctx.createChannelMerger(2);
+    mix.graph.decks.A.input.connect(taps, 0, 0);
+    mix.graph.decks.A.bass.input.connect(taps, 0, 1);
+    taps.connect(ctx.destination);
+    const deck = mix.decks.A;
+    const track = toBuffer(ctx, channels);
+    await deck.load(track);
+    if (bassline) expect(await deck.setBass(track, toBuffer(ctx, bassline))).toBe(true);
+    expect(deck.isSplit).toBe(!!bassline);
+    deck.setKeyLock(true);
+    deck.setSemitones(1);
+    deck.setRate(1.05);
+    deck.play(0.5);
+    await deck.settled();
+    const out = await ctx.startRendering();
+    return [0, 1].map((c) => out.getChannelData(c).slice(2 * SAMPLE_RATE, 11 * SAMPLE_RATE));
+  }
+  const db = (samples: Float32Array) => 10 * Math.log10(samples.reduce((s, v) => s + v * v, 0) / samples.length + 1e-12);
+  const lows = (samples: Float32Array) => filtfilt(samples, BUTTERWORTH4_Q.map((q) => lowpass(150, SAMPLE_RATE, q)));
+  /** How much of `part` is in `whole`, as a share of its level. */
+  const share = (whole: Float32Array, part: Float32Array) =>
+    lows(whole).reduce((s, v, i) => s + v * part[i], 0) / part.reduce((s, v) => s + v * v, 0);
+
+  // Levels, not samples: what a stretcher does to the phases depends on everything it is given.
+  it('plays the rest without a trace of the bassline, and the two add up to the track', async () => {
+    const [track, silent] = await render(houseChannels);
+    const [split, low] = await render(houseChannels, bass);
+    const [alone] = await render(rest);
+    expect(db(silent)).toBeLessThan(-100);
+    expect(db(lows(track)) - db(lows(alone))).toBeGreaterThan(1.5);
+    expect(Math.abs(db(lows(split)) - db(lows(alone)))).toBeLessThan(0.3);
+    expect(Math.abs(share(split, lows(low)))).toBeLessThan(0.1);
+    expect(Math.abs(db(lows(split.map((v, i) => v + low[i]))) - db(lows(track)))).toBeLessThan(0.3);
+  });
+
+  it('takes a bassline only for the track it holds, and not while the stretcher plays', async () => {
+    const ctx = offlineContext(4);
+    const mix = deckOnlyMix(ctx);
+    const deck = mix.decks.A;
+    const [track, other] = [toBuffer(ctx, houseChannels), toBuffer(ctx, rest)];
+    const bassline = toBuffer(ctx, bass);
+    await deck.load(track);
+    expect(await deck.setBass(other, bassline)).toBe(false);
+    deck.setKeyLock(true);
+    deck.play(0.5);
+    expect(await deck.setBass(track, bassline)).toBe(false);
+    deck.pause();
+    expect(await deck.setBass(track, bassline)).toBe(true);
+    await deck.load(other);
+    expect(deck.isSplit).toBe(false);
   });
 });

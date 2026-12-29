@@ -5,6 +5,7 @@ import { usePlaylists } from '@/store/usePlaylists';
 import { usePhoneRemote } from '@/store/usePhoneRemote';
 import { Browser, Deck, Mixer, Settings } from '@/components';
 import { BadMixButton } from '@/components/BadMixButton';
+import { BasslineStatus } from '@/components/BasslineStatus';
 import { NextMix } from '@/components/NextMix';
 import { PhoneDialog } from '@/components/PhoneDialog';
 import { TempoHoldControl } from '@/components/TempoHoldControl';
@@ -457,6 +458,7 @@ export function App() {
           <span className="status-deck status-deck-b">B</span> {state.deckB.track?.title || state.deckB.track?.fileName || 'empty'}
         </span>
         <span className="status-right">
+          <BasslineStatus />
           <span>Crossfader {Math.round(state.crossfader * 100)}</span>
           <span className="status-sep" />
           <span>Master {Math.round(state.masterVolume * 100)}%</span>

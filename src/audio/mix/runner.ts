@@ -2,10 +2,10 @@ import type { BeatClock } from '../analysis/beatClock';
 import { FILTER_HIGHPASS_MIN_HZ, filterKnobToCutoffs, settleHighpass } from '../engine/curves';
 import type { DeckPlayer } from '../engine/deckPlayer';
 import { scheduleEchoOut, setFx } from '../engine/fx';
-import { type DeckId, getChannelFx, type MixGraph, setCrossfaderPosition, setParamSmooth } from '../engine/mixGraph';
+import { type DeckId, type EqBand, getChannelFx, type MixGraph, setCrossfaderPosition, setParamSmooth } from '../engine/mixGraph';
 import { STRETCH_LEAD } from '../engine/stretch';
 import { loopedTrackBar } from './mixPoints';
-import type { TransitionPlan } from './planner';
+import type { SplitPlan } from './bassSwap';
 import { eqDbToGain, interpolate, type Lane, type LaneControl, type LaneTarget, laneValueAt } from './templates';
 
 export interface RunnerDeck {
@@ -77,7 +77,7 @@ export class TransitionRunner {
     private readonly graph: MixGraph,
     private readonly outgoing: RunnerDeck,
     private readonly incoming: RunnerDeck,
-    private readonly plan: TransitionPlan,
+    private readonly plan: SplitPlan,
     private readonly events: {
       onIncomingStarted?: () => void;
       onOutgoingStopped?: () => void;
@@ -104,6 +104,7 @@ export class TransitionRunner {
     this.startBeat = startBeat;
 
     setCrossfaderPosition(this.graph, 0);
+    for (const lane of this.plan.bassLanes ?? []) this.scheduleBassline(lane, startBeat);
     for (const lane of this.plan.lanes) this.scheduleLane(lane, startBeat);
     if (this.plan.kind === 'cut') {
       const beat = this.outgoingBeats.get(startBeat + 1)! - this.incomingStart;
@@ -121,6 +122,9 @@ export class TransitionRunner {
     const values: LaneValues = { outgoing: {}, incoming: {} };
     const bar = this.barAt(now);
     for (const lane of this.plan.lanes) values[lane.target][lane.control] = laneValueAt(lane, bar);
+    // One LOW knob for kick and bassline: it shows the bassline, and leaves the mix there when
+    // the user takes over.
+    for (const lane of this.plan.bassLanes ?? []) values[lane.target].low = laneValueAt(lane, bar);
     return values;
   }
 
@@ -299,8 +303,8 @@ export class TransitionRunner {
     const id = this.outgoing.id;
     this.outgoing.player.pause();
     const deck = this.graph.decks[id];
-    for (const param of [deck.fader.gain, deck.eq.low.gain, deck.eq.mid.gain, deck.eq.high.gain]) {
-      setParamSmooth(param, 1, this.ctx);
+    for (const node of [deck.fader, deck.bass.fader, ...Object.values(deck.eq), ...Object.values(deck.bass.eq)]) {
+      setParamSmooth(node.gain, 1, this.ctx);
     }
     setParamSmooth(deck.filter.lowpass.frequency, this.ctx.sampleRate / 2, this.ctx);
     settleHighpass(deck.filter.highpass.frequency, 0, this.ctx, PARAM_RESET_SMOOTHING);
@@ -353,6 +357,22 @@ export class TransitionRunner {
     param.linearRampToValueAtTime(opening, done);
   }
 
+  /** A band moves on both parts of a split track; the lows only on the kick's when the bassline has its own lanes. */
+  private bandParams(target: LaneTarget, band: EqBand): AudioParam[] {
+    const { eq, bass } = this.graph.decks[this.deckFor(target).id];
+    return band === 'low' && this.plan.bassLanes ? [eq.low.gain] : [eq[band].gain, bass.eq[band].gain];
+  }
+
+  /** The bassline's own lane; a LOW knob turned by hand no longer holds it down. */
+  private scheduleBassline(lane: Lane, startBeat: number): void {
+    const { bass } = this.graph.decks[this.deckFor(lane.target).id];
+    const now = this.ctx.currentTime;
+    this.automated.push(bass.eq.low.gain);
+    bass.eq.low.gain.cancelAndHoldAtTime(now);
+    this.easeToOpening(bass.eq.low.gain, 1, now, now + OPENING_SECONDS + OPENING_MARGIN);
+    this.scheduleParam(lane, startBeat, bass.fader.gain, eqDbToGain);
+  }
+
   private scheduleLane(lane: Lane, startBeat: number): void {
     const deck = this.graph.decks[this.deckFor(lane.target).id];
     const targets: { param: AudioParam; value: (v: number) => number }[] =
@@ -370,31 +390,33 @@ export class TransitionRunner {
               },
               { param: deck.filter.lowpass.frequency, value: (v) => filterKnobToCutoffs(v, this.ctx.sampleRate / 2).lowpassHz },
             ]
-          : [{ param: deck.eq[lane.control].gain, value: eqDbToGain }];
+          : this.bandParams(lane.target, lane.control).map((param) => ({ param, value: eqDbToGain }));
 
+    for (const { param, value } of targets) this.scheduleParam(lane, startBeat, param, value);
+  }
+
+  private scheduleParam(lane: Lane, startBeat: number, param: AudioParam, value: (v: number) => number): void {
     const now = this.ctx.currentTime;
-    for (const { param, value } of targets) {
-      this.automated.push(param);
-      param.cancelAndHoldAtTime(now);
-      // The incoming deck is silent until it starts, so its lanes take their opening value now.
-      if (lane.target === 'incoming') param.setValueAtTime(value(lane.points[0].value), now);
-      else this.easeToOpening(param, value(lane.points[0].value), now, this.barTime(lane.points[0].bar, startBeat));
+    this.automated.push(param);
+    param.cancelAndHoldAtTime(now);
+    // The incoming deck is silent until it starts, so its lanes take their opening value now.
+    if (lane.target === 'incoming') param.setValueAtTime(value(lane.points[0].value), now);
+    else this.easeToOpening(param, value(lane.points[0].value), now, this.barTime(lane.points[0].bar, startBeat));
 
-      for (let i = 1; i < lane.points.length; i++) {
-        const from = lane.points[i - 1];
-        const to = lane.points[i];
-        const t0 = Math.max(this.barTime(from.bar, startBeat), now);
-        const t1 = this.barTime(to.bar, startBeat);
-        if (t1 <= t0) {
-          param.setValueAtTime(value(to.value), t0);
-          continue;
-        }
-        const curve = new Float32Array(CURVE_POINTS);
-        for (let s = 0; s < CURVE_POINTS; s++) {
-          curve[s] = value(interpolate(lane, from.value, to.value, s / (CURVE_POINTS - 1)));
-        }
-        param.setValueCurveAtTime(curve, t0, t1 - t0);
+    for (let i = 1; i < lane.points.length; i++) {
+      const from = lane.points[i - 1];
+      const to = lane.points[i];
+      const t0 = Math.max(this.barTime(from.bar, startBeat), now);
+      const t1 = this.barTime(to.bar, startBeat);
+      if (t1 <= t0) {
+        param.setValueAtTime(value(to.value), t0);
+        continue;
       }
+      const curve = new Float32Array(CURVE_POINTS);
+      for (let s = 0; s < CURVE_POINTS; s++) {
+        curve[s] = value(interpolate(lane, from.value, to.value, s / (CURVE_POINTS - 1)));
+      }
+      param.setValueCurveAtTime(curve, t0, t1 - t0);
     }
   }
 }

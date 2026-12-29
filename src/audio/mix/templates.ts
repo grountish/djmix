@@ -17,7 +17,7 @@ export interface Lane {
 export const KILL = -Infinity;
 
 /** Duration of the bass handover (half a beat), ending exactly on the swap downbeat. */
-const BASS_SWAP_BARS = 1 / 8;
+export const BASS_SWAP_BARS = 1 / 8;
 /** Filter knob position the outgoing track is swept to (high-pass around 500 Hz). */
 const OUTRO_HIGHPASS = 0.55;
 /** The incoming fader rises over this many bars at most (48 s at 120 BPM). */

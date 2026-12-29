@@ -41,6 +41,9 @@ interface Voice {
  * Without key lock the buffer plays through an AudioBufferSourceNode (pitch follows tempo).
  * With key lock it plays through a time-stretcher that keeps pitch, optionally shifted by
  * whole semitones. Both paths follow the same anchors.
+ *
+ * With key lock, a track whose bassline is known (see setBass) plays as two parts, on two
+ * outputs: the bassline and all the rest. They add up to the track.
  */
 export class DeckPlayer {
   private buffer: AudioBuffer | null = null;
@@ -52,6 +55,9 @@ export class DeckPlayer {
   private stretchRunning = false;
   /** Sits behind the stretcher: an immediate stop mutes it here, since parking it lands late. */
   private gate: GainNode | null = null;
+  /** Lets the stretcher's bass channels through; shut for a track that isn't split. */
+  private bassGate: GainNode | null = null;
+  private split = false;
   /** Loads run one after another so two quick loads can't mix their audio. */
   private loading: Promise<void> = Promise.resolve();
   private stretchMessages: Promise<unknown> = Promise.resolve();
@@ -70,6 +76,7 @@ export class DeckPlayer {
     private readonly ctx: BaseAudioContext,
     private readonly output: AudioNode,
     private readonly createStretch?: StretchFactory,
+    private readonly bassOutput?: AudioNode,
   ) {}
 
   get audioBuffer(): AudioBuffer | null {
@@ -99,6 +106,11 @@ export class DeckPlayer {
     return this.anchorAt(this.ctx.currentTime).rate;
   }
 
+  /** Whether the bassline plays as its own part (with key lock on). */
+  get isSplit(): boolean {
+    return this.split;
+  }
+
   /** Loads a track; with a stretch factory the stretcher gets its own copy of the audio. */
   load(buffer: AudioBuffer): Promise<void> {
     this.loading = this.loading.then(async () => {
@@ -106,22 +118,77 @@ export class DeckPlayer {
       this.buffer = buffer;
       if (!this.createStretch) return;
 
-      if (!this.stretch) {
-        this.stretch = await this.createStretch(this.ctx);
-        this.gate = this.ctx.createGain();
-        this.stretch.connect(this.gate);
-        this.gate.connect(this.output);
-      }
-      await this.stretch.dropBuffers();
-      const channels = [0, 1].map((c) =>
-        buffer.getChannelData(Math.min(c, buffer.numberOfChannels - 1)).slice(),
-      );
-      await this.stretch.addBuffers(
-        channels,
-        channels.map((channel) => channel.buffer),
-      );
+      if (!this.stretch) await this.connectStretch(this.createStretch);
+      this.openBass(false);
+      await this.replaceStretchAudio([0, 1].map((c) => channelOf(buffer, c).slice()));
     });
     return this.loading;
+  }
+
+  /**
+   * Splits the loaded track in two: `bass` is its bassline, sample for sample in step with it,
+   * and is taken out of the rest. The two go through the stretcher as channels of one signal,
+   * which keeps them in phase, so they still add up to the track. False when `track` isn't the
+   * loaded one (any more), or when the stretcher is playing it already.
+   */
+  setBass(track: AudioBuffer, bass: AudioBuffer): Promise<boolean> {
+    const done = this.loading.then(async () => {
+      const ready = () => this.buffer === track && !!this.stretch && !!this.bassGate && !this.stretchRunning;
+      const parts: Float32Array[][] = [[], []];
+      for (const c of [0, 1]) {
+        if (!ready()) return false;
+        const [rest, low] = [channelOf(track, c).slice(), new Float32Array(track.length)];
+        low.set(channelOf(bass, c).subarray(0, track.length));
+        for (let i = 0; i < rest.length; i++) rest[i] -= low[i];
+        parts[0].push(rest);
+        parts[1].push(low);
+        // Tens of milliseconds of work each: the mix's own timers get their turn in between.
+        await new Promise((resolve) => setTimeout(resolve));
+      }
+      if (!ready()) return false;
+      this.openBass(true);
+      await this.replaceStretchAudio(parts.flat());
+      return true;
+    });
+    this.loading = done.then(() => undefined);
+    return done;
+  }
+
+  /** Stretcher → gate → the rest on `output`, and the bassline on `bassOutput` when there is one. */
+  private async connectStretch(create: StretchFactory): Promise<void> {
+    const { ctx, bassOutput } = this;
+    this.stretch = await create(ctx, bassOutput ? 4 : 2);
+    this.gate = ctx.createGain();
+    this.stretch.connect(this.gate);
+    if (!bassOutput) {
+      this.gate.connect(this.output);
+      return;
+    }
+    const channels = ctx.createChannelSplitter(4);
+    this.gate.connect(channels);
+    this.bassGate = ctx.createGain();
+    this.bassGate.gain.value = 0;
+    this.bassGate.connect(bassOutput);
+    for (const [first, output] of [[0, this.output], [2, this.bassGate]] as const) {
+      const stereo = ctx.createChannelMerger(2);
+      channels.connect(stereo, first, 0);
+      channels.connect(stereo, first + 1, 1);
+      stereo.connect(output);
+    }
+  }
+
+  /** Without a bass part the stretcher repeats the track on the bass channels: they stay shut. */
+  private openBass(split: boolean): void {
+    this.split = split;
+    if (this.bassGate) this.bassGate.gain.value = split ? 1 : 0;
+  }
+
+  private async replaceStretchAudio(channels: Float32Array[]): Promise<void> {
+    // Sent together: nothing scheduled in between can find the stretcher empty.
+    await Promise.all([
+      this.stretch!.dropBuffers(),
+      this.stretch!.addBuffers(channels, channels.map((channel) => channel.buffer)),
+    ]);
   }
 
   /**
@@ -466,4 +533,9 @@ export class DeckPlayer {
     const lead = involvesStretch || this.keyLock ? STRETCH_LEAD + SCHEDULE_LEAD : SCHEDULE_LEAD;
     return alignToRenderQuantum(this.ctx.currentTime + lead, this.ctx.sampleRate);
   }
+}
+
+/** A channel of a buffer; a mono one gives its only channel for both sides. */
+function channelOf(buffer: AudioBuffer, channel: number): Float32Array {
+  return buffer.getChannelData(Math.min(channel, buffer.numberOfChannels - 1));
 }

@@ -150,6 +150,15 @@ export interface ElectronAPI {
   playlistsSave?: (playlists: unknown) => Promise<boolean>;
   /** Writes a diagnostic report (the "bad mix" button) to a folder under userData; its path, or null. */
   reportSave: (report: DiagnosticReport) => Promise<string | null>;
+  /**
+   * Basslines split off their tracks (electron/stems.cjs), by fingerprint key: whether this
+   * computer is set up for it, which tracks are done, one's FLAC file (see `audio/stems.ts`), and
+   * splitting one. Missing until the app has restarted.
+   */
+  stemsReady?: () => Promise<boolean>;
+  stemsHave?: (keys: string[]) => Promise<string[]>;
+  stemsRead?: (key: string) => Promise<Uint8Array | null>;
+  stemsSplit?: (key: string, filePath: string) => Promise<{ ok: boolean; error?: string; stopped?: boolean }>;
 }
 
 /** Files of one diagnostic report, saved together in one folder. */
